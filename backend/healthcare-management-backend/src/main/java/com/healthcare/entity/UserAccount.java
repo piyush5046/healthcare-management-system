@@ -24,6 +24,9 @@ public class UserAccount {
     @Column(nullable = false, length = 20)
     private String role;
 
+    @Column(name = "token_version", nullable = false)
+    private long tokenVersion;
+
     @Column(name = "reminder_in_app_24_hours", nullable = false)
     private boolean reminderInApp24Hours = true;
 
@@ -63,6 +66,10 @@ public class UserAccount {
 
     public String getRole() {
         return role;
+    }
+
+    public long getTokenVersion() {
+        return tokenVersion;
     }
 
     public boolean isReminderInApp24Hours() { return reminderInApp24Hours; }

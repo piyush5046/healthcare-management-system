@@ -100,6 +100,49 @@ class AuthIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
+    void changingPasswordRequiresCurrentPasswordAndRevokesExistingTokens() throws Exception {
+        String oldPassword = "example-password-123";
+        String newPassword = "another-password-456";
+        mvc.perform(post("/auth/register").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", "change-password@example.com",
+                                "password", oldPassword))))
+                .andExpect(status().isCreated());
+
+        String login = mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", "change-password@example.com",
+                                "password", oldPassword))))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String oldToken = json.readTree(login).get("accessToken").asText();
+
+        mvc.perform(post("/auth/change-password").header("Authorization", "Bearer " + oldToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("currentPassword", "incorrect-password",
+                                "newPassword", newPassword))))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/auth/me").header("Authorization", "Bearer " + oldToken))
+                .andExpect(status().isOk());
+
+        mvc.perform(post("/auth/change-password").header("Authorization", "Bearer " + oldToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("currentPassword", oldPassword,
+                                "newPassword", newPassword))))
+                .andExpect(status().isNoContent())
+                .andExpect(header().string("Cache-Control", "no-store"));
+        mvc.perform(get("/auth/me").header("Authorization", "Bearer " + oldToken))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", "change-password@example.com",
+                                "password", oldPassword))))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", "change-password@example.com",
+                                "password", newPassword))))
+                .andExpect(status().isOk());
+        assertEquals(1, users.findByEmail("change-password@example.com").orElseThrow().getTokenVersion());
+    }
+
+    @Test
     void requiresAValidTokenForProtectedEndpoints() throws Exception {
         mvc.perform(get("/auth/me")).andExpect(status().isUnauthorized());
         mvc.perform(get("/auth/me").header("Authorization", "Bearer invalid"))
@@ -109,6 +152,12 @@ class AuthIntegrationTest extends DatabaseTestSupport {
                 .signWith(Keys.hmacShaKeyFor(Decoders.BASE64.decode("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")))
                 .compact();
         mvc.perform(get("/auth/me").header("Authorization", "Bearer " + expired))
+                .andExpect(status().isUnauthorized());
+        String legacy = Jwts.builder().subject("1")
+                .expiration(Date.from(Instant.now().plusSeconds(60)))
+                .signWith(Keys.hmacShaKeyFor(Decoders.BASE64.decode("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")))
+                .compact();
+        mvc.perform(get("/auth/me").header("Authorization", "Bearer " + legacy))
                 .andExpect(status().isUnauthorized());
     }
 

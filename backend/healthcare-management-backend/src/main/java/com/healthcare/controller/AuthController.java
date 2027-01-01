@@ -45,6 +45,10 @@ public class AuthController {
                               @NotBlank @Size(min = 12, max = 72) String password) {
     }
 
+    public record PasswordChangeRequest(@NotBlank @Size(max = 72) String currentPassword,
+                                        @NotBlank @Size(min = 12, max = 72) String newPassword) {
+    }
+
     public record AccountResponse(Long id, String email, String role) {
         static AccountResponse from(UserAccount user) {
             return new AccountResponse(user.getId(), user.getEmail(), user.getRole());
@@ -73,6 +77,23 @@ public class AuthController {
         audit.record(user.getId(), "LOGIN", "ACCOUNT", user.getId());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(new TokenResponse(tokens.issue(user), "Bearer", 900));
+    }
+
+    @PostMapping("/change-password")
+    @Transactional
+    public ResponseEntity<Void> changePassword(@Valid @RequestBody PasswordChangeRequest request,
+                                              Authentication authentication) {
+        AccountService.validatePassword(request.newPassword());
+        UserAccount user = users.findById((Long) authentication.getPrincipal())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        if (!passwords.matches(request.currentPassword(), user.getPasswordHash())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Current password is incorrect");
+        }
+        if (users.changePassword(user.getId(), passwords.encode(request.newPassword())) != 1) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        }
+        audit.record(user.getId(), "PASSWORD_CHANGED", "ACCOUNT", user.getId());
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
     @GetMapping("/me")

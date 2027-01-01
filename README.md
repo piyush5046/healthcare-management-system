@@ -10,6 +10,7 @@ incorrect.
 
 - Patient account registration with BCrypt password hashing.
 - Login with a 15-minute bearer token.
+- Password changes that require the current password and revoke all active tokens.
 - Authenticated account details and a patient-owned profile.
 - Patient-managed synthetic allergy and condition history, visible only to the
   assigned doctor before an upcoming appointment.
@@ -164,8 +165,10 @@ application sends and stores appointment instants in UTC. Doctor availability
 and time-off schedules use the doctor's configured time zone.
 
 The access token is stored in memory only: refreshing the page signs you out.
-It expires after 15 minutes, and there is no refresh-token flow. Demo billing
-does not process or verify payments.
+It expires after 15 minutes, and there is no refresh-token flow. Changing a
+password increments the account's token version, immediately invalidating
+previous access tokens; the user must sign in again. Demo billing does not
+process or verify payments.
 
 Run frontend checks from `frontend`:
 
@@ -188,6 +191,9 @@ API endpoints (base URL `http://localhost:8080/api`):
   most 72 UTF-8 bytes.
 - `POST /auth/login`: same JSON; returns `accessToken`, `tokenType`, and
   `expiresIn` in seconds.
+- `POST /auth/change-password`: authenticated; body
+  `{"currentPassword":"the-current-password","newPassword":"a-new-long-password"}`.
+  Returns 204 and invalidates all existing access tokens for the account.
 - `GET /auth/me`: send `Authorization: Bearer <accessToken>`.
 - `GET /patients/me`, `PUT /patients/me`: the authenticated patient's own
   profile. The `PUT` body is `{"name":"Demo Patient","phone":"555-0101"}`;
@@ -348,12 +354,12 @@ API endpoints (base URL `http://localhost:8080/api`):
   link to the appointment's details.
 - `GET /audit-events`: admin only; returns the latest 100 recorded events.
   The demo records successful registration and login, patient profile and
-  medical history updates, doctor creation, appointment changes, doctor review
-  response changes, note and prescription creation and reads, availability
-  and time-off changes, and invoice creation/payment status changes. Events contain IDs,
-  actions and timestamps, not note text or credentials. Failed attempts and
-  other reads are not recorded; the logs are neither tamper-proof nor a
-  compliance solution.
+  medical history and password updates, doctor creation, appointment changes,
+  doctor review response changes, note and prescription creation and reads,
+  availability and time-off changes, and invoice creation/payment status
+  changes. Events contain IDs, actions and timestamps, not note text or
+  credentials. Failed attempts and other reads are not recorded; the logs are
+  neither tamper-proof nor a compliance solution.
 
 Run backend tests with `mvn test` from the backend directory. They use an
 in-memory H2 database by default and do not run the MySQL migrations.
