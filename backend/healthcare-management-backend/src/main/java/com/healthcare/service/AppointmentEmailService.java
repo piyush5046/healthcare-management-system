@@ -1,0 +1,70 @@
+package com.healthcare.service;
+
+import com.healthcare.entity.Appointment;
+import com.healthcare.entity.AppointmentRescheduleRequest;
+import com.healthcare.entity.UserAccount;
+import java.time.Instant;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.stereotype.Service;
+
+@Service
+public class AppointmentEmailService {
+    private final JavaMailSender mailSender;
+    private final String from;
+
+    public AppointmentEmailService(JavaMailSender mailSender, @Value("${spring.mail.username}") String from) {
+        this.mailSender = mailSender;
+        this.from = from;
+    }
+
+    public void sendReminder(UserAccount recipient, long appointmentId, Instant startsAt, int leadMinutes) {
+        String reminderAt = leadMinutes == 1440 ? "tomorrow" : "in 1 hour";
+        send(recipient, "Appointment reminder: " + reminderAt,
+                "This is a reminder that appointment #" + appointmentId + " starts at " + startsAt
+                        + " (UTC). Sign in to the healthcare demo to view your appointment.");
+    }
+
+    public void sendBookingConfirmation(UserAccount recipient, long appointmentId, Instant startsAt) {
+        send(recipient, "Appointment booked: #" + appointmentId,
+                "Appointment #" + appointmentId + " is booked for " + startsAt
+                        + " (UTC). Sign in to the healthcare demo to view your appointment.");
+    }
+
+    public void sendRescheduled(UserAccount recipient, long appointmentId, Instant startsAt) {
+        send(recipient, "Appointment rescheduled: #" + appointmentId,
+                "Appointment #" + appointmentId + " has been rescheduled to " + startsAt
+                        + " (UTC). Sign in to the healthcare demo to view your appointment.");
+    }
+
+    public void sendStatusChanged(UserAccount recipient, long appointmentId, Instant startsAt,
+                                  Appointment.Status status) {
+        send(recipient, "Appointment update: #" + appointmentId,
+                "Appointment #" + appointmentId + " is now " + status.name().toLowerCase().replace('_', ' ')
+                        + " and is scheduled for " + startsAt
+                        + " (UTC). Sign in to the healthcare demo to view your appointment.");
+    }
+
+    public void sendRescheduleRequested(UserAccount recipient, long appointmentId, Instant proposedStartsAt) {
+        send(recipient, "Appointment change requested: #" + appointmentId,
+                "A change to appointment #" + appointmentId + " was requested for " + proposedStartsAt
+                        + " (UTC). Sign in to review the request.");
+    }
+
+    public void sendRescheduleRequestResolved(UserAccount recipient, long appointmentId,
+                                              AppointmentRescheduleRequest.Status status) {
+        send(recipient, "Appointment change request update: #" + appointmentId,
+                "The reschedule request for appointment #" + appointmentId + " was "
+                        + status.name().toLowerCase() + ". Sign in to view the appointment.");
+    }
+
+    private void send(UserAccount recipient, String subject, String text) {
+        SimpleMailMessage message = new SimpleMailMessage();
+        message.setFrom(from);
+        message.setTo(recipient.getEmail());
+        message.setSubject(subject);
+        message.setText(text);
+        mailSender.send(message);
+    }
+}

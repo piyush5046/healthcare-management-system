@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -299,6 +300,43 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
+    void appointmentBookingAndChangesEmailBothParticipants() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("email-patient@example.com");
+        String patient = login("email-patient@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "email-doctor@example.com", "password", "doctor-password-123",
+                "name", "Email Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("email-doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctor);
+
+        Instant startsAt = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 8) * 1800);
+        long appointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        Instant movedStartsAt = startsAt.plusSeconds(1800);
+        send(patch("/appointments/" + appointmentId + "/reschedule"), patient,
+                Map.of("startsAt", movedStartsAt.toString())).andExpect(status().isOk());
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "CANCELLED"))
+                .andExpect(status().isOk());
+
+        org.mockito.ArgumentCaptor<SimpleMailMessage> sentEmail =
+                org.mockito.ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender, org.mockito.Mockito.times(4)).send(sentEmail.capture());
+        List<SimpleMailMessage> messages = sentEmail.getAllValues();
+        assertEquals("email-patient@example.com", messages.get(0).getTo()[0]);
+        assertTrue(messages.get(0).getSubject().contains("booked"));
+        assertEquals("email-doctor@example.com", messages.get(1).getTo()[0]);
+        assertTrue(messages.get(1).getSubject().contains("booked"));
+        assertEquals("email-doctor@example.com", messages.get(2).getTo()[0]);
+        assertTrue(messages.get(2).getSubject().contains("rescheduled"));
+        assertTrue(messages.get(2).getText().contains(movedStartsAt.toString()));
+        assertEquals("email-patient@example.com", messages.get(3).getTo()[0]);
+        assertTrue(messages.get(3).getText().contains("cancelled"));
+    }
+
+    @Test
     void appointmentRemindersAreIdempotentAndFollowRescheduledAppointments() throws Exception {
         String admin = login("admin@example.com", "admin-password-123");
         register("reminder-patient@example.com");
@@ -381,6 +419,7 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         long appointmentId = body(send(post("/appointments"), patient,
                 Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
                 .get("id").asLong();
+        org.mockito.Mockito.clearInvocations(mailSender);
         appointmentReminders.dispatchDueReminders(startsAt.minusSeconds(24 * 60 * 60L));
         assertEquals(0, reminderCount(patientId, appointmentId, Notification.Type.APPOINTMENT_REMINDER_24_HOURS));
         assertEquals(1, reminderCount(doctorUserId, appointmentId, Notification.Type.APPOINTMENT_REMINDER_24_HOURS));

@@ -43,19 +43,22 @@ public class AppointmentWaitlistService {
     private final AppointmentRepository appointments;
     private final AvailabilityService availability;
     private final NotificationService notifications;
+    private final AppointmentEmailService emails;
     private final AuditService audit;
     private final TransactionTemplate transactions;
 
     public AppointmentWaitlistService(AppointmentWaitlistRepository waitlist, DoctorRepository doctors,
                                       UserAccountRepository users, AppointmentRepository appointments,
                                       AvailabilityService availability, NotificationService notifications,
-                                      AuditService audit, PlatformTransactionManager transactionManager) {
+                                      AppointmentEmailService emails, AuditService audit,
+                                      PlatformTransactionManager transactionManager) {
         this.waitlist = waitlist;
         this.doctors = doctors;
         this.users = users;
         this.appointments = appointments;
         this.availability = availability;
         this.notifications = notifications;
+        this.emails = emails;
         this.audit = audit;
         this.transactions = new TransactionTemplate(transactionManager);
     }
@@ -140,6 +143,8 @@ public class AppointmentWaitlistService {
         audit.record(patientId, "WAITLIST_OFFER_ACCEPTED", "APPOINTMENT_WAITLIST", id);
         audit.record(patientId, "APPOINTMENT_BOOKED", "APPOINTMENT", appointment.getId());
         notifications.send(doctor.getUser().getId(), Notification.Type.APPOINTMENT_BOOKED, appointment.getId());
+        emails.sendBookingConfirmation(patient, appointment.getId(), appointment.getStartsAt());
+        emails.sendBookingConfirmation(doctor.getUser(), appointment.getId(), appointment.getStartsAt());
         return new ClaimResponse(appointment.getId(), EntryResponse.from(entry));
     }
 

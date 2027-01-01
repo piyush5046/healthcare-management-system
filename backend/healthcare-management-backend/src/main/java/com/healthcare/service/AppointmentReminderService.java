@@ -28,12 +28,12 @@ public class AppointmentReminderService {
     private final AppointmentRepository appointments;
     private final AppointmentReminderRepository reminders;
     private final NotificationService notifications;
-    private final ReminderEmailService emails;
+    private final AppointmentEmailService emails;
     private final NotificationPreferenceService preferences;
     private final TransactionTemplate transactions;
 
     public AppointmentReminderService(AppointmentRepository appointments, AppointmentReminderRepository reminders,
-                                      NotificationService notifications, ReminderEmailService emails,
+                                      NotificationService notifications, AppointmentEmailService emails,
                                       NotificationPreferenceService preferences,
                                       PlatformTransactionManager transactionManager) {
         this.appointments = appointments;
@@ -86,6 +86,6 @@ public class AppointmentReminderService {
         boolean inApp = window.leadMinutes() == 1440 ? preference.inApp24Hours() : preference.inApp1Hour();
         boolean email = window.leadMinutes() == 1440 ? preference.email24Hours() : preference.email1Hour();
         if (inApp) notifications.send(recipient.getId(), window.type(), appointmentId);
-        if (email) emails.send(recipient, appointmentId, startsAt, window.leadMinutes());
+        if (email) emails.sendReminder(recipient, appointmentId, startsAt, window.leadMinutes());
     }
 }
