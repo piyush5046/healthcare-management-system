@@ -17,6 +17,8 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
     List<Appointment> findByDoctorUserId(Long userId);
     List<Appointment> findByDoctorIdAndStartsAtGreaterThanEqualAndStartsAtLessThanAndStatusNot(
             Long doctorId, Instant start, Instant end, Appointment.Status status);
+    List<Appointment> findByStartsAtGreaterThanAndStartsAtLessThanEqualAndStatusIn(
+            Instant start, Instant end, Collection<Appointment.Status> statuses);
 
     @Query("select a.doctor.id from Appointment a where a.id = :id and a.patient.id = :patientId")
     Optional<Long> findDoctorIdForPatient(@Param("id") Long id, @Param("patientId") Long patientId);

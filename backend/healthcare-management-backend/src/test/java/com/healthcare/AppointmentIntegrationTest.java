@@ -14,8 +14,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.healthcare.entity.UserAccount;
+import com.healthcare.entity.Notification;
+import com.healthcare.repository.NotificationRepository;
 import com.healthcare.repository.UserAccountRepository;
 import com.healthcare.service.AppointmentService;
+import com.healthcare.service.AppointmentReminderService;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -53,9 +56,11 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired UserAccountRepository users;
+    @Autowired NotificationRepository notifications;
     @Autowired PasswordEncoder passwords;
     @Autowired JdbcTemplate jdbc;
     @Autowired AppointmentService appointmentService;
+    @Autowired AppointmentReminderService appointmentReminders;
 
     @BeforeEach
     void admin() {
@@ -195,6 +200,54 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void appointmentRemindersAreIdempotentAndFollowRescheduledAppointments() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("reminder-patient@example.com");
+        String patient = login("reminder-patient@example.com", "patient-password-123");
+        long patientId = users.findByEmail("reminder-patient@example.com").orElseThrow().getId();
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "reminder-doctor@example.com", "password", "doctor-password-123",
+                "name", "Reminder Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        long doctorUserId = users.findByEmail("reminder-doctor@example.com").orElseThrow().getId();
+        String doctor = login("reminder-doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctor);
+
+        Instant startsAt = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 51) * 1800);
+        long appointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        Instant reminderAt = startsAt.minusSeconds(24 * 60 * 60L);
+        appointmentReminders.dispatchDueReminders(reminderAt);
+        appointmentReminders.dispatchDueReminders(reminderAt);
+        assertEquals(1, reminderCount(patientId, appointmentId, Notification.Type.APPOINTMENT_REMINDER_24_HOURS));
+        assertEquals(1, reminderCount(doctorUserId, appointmentId, Notification.Type.APPOINTMENT_REMINDER_24_HOURS));
+
+        Instant movedStartsAt = startsAt.plusSeconds(3600);
+        send(patch("/appointments/" + appointmentId + "/reschedule"), patient,
+                Map.of("startsAt", movedStartsAt.toString())).andExpect(status().isOk());
+        appointmentReminders.dispatchDueReminders(startsAt.minusSeconds(3600));
+        assertEquals(0, reminderCount(patientId, appointmentId, Notification.Type.APPOINTMENT_REMINDER_1_HOUR));
+        appointmentReminders.dispatchDueReminders(movedStartsAt.minusSeconds(24 * 60 * 60L));
+        appointmentReminders.dispatchDueReminders(movedStartsAt.minusSeconds(3600));
+        appointmentReminders.dispatchDueReminders(movedStartsAt.minusSeconds(3600));
+        assertEquals(2, reminderCount(patientId, appointmentId, Notification.Type.APPOINTMENT_REMINDER_24_HOURS));
+        assertEquals(2, reminderCount(doctorUserId, appointmentId, Notification.Type.APPOINTMENT_REMINDER_24_HOURS));
+        assertEquals(1, reminderCount(patientId, appointmentId, Notification.Type.APPOINTMENT_REMINDER_1_HOUR));
+        assertEquals(1, reminderCount(doctorUserId, appointmentId, Notification.Type.APPOINTMENT_REMINDER_1_HOUR));
+
+        Instant cancelledStartsAt = startsAt.plusSeconds(7200);
+        long cancelledId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", cancelledStartsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(patch("/appointments/" + cancelledId + "/status"), patient, Map.of("status", "CANCELLED"))
+                .andExpect(status().isOk());
+        appointmentReminders.dispatchDueReminders(cancelledStartsAt.minusSeconds(24 * 60 * 60L));
+        assertEquals(0, reminderCount(patientId, cancelledId, Notification.Type.APPOINTMENT_REMINDER_24_HOURS));
+        assertEquals(0, reminderCount(doctorUserId, cancelledId, Notification.Type.APPOINTMENT_REMINDER_24_HOURS));
     }
 
     @Test
@@ -1131,6 +1184,12 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
 
     private Map<String, Object> ack(long id, Instant startsAt, String status) {
         return Map.of("id", id, "startsAt", startsAt.toString(), "status", status);
+    }
+
+    private long reminderCount(Long userId, Long appointmentId, Notification.Type type) {
+        return notifications.findTop100ByUserIdOrderByIdDesc(userId).stream()
+                .filter(notification -> notification.getResourceId().equals(appointmentId) && notification.getType() == type)
+                .count();
     }
 
     private void allowAllWeek(String doctor) throws Exception {
