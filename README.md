@@ -37,9 +37,11 @@ incorrect.
 
 All self-registered accounts have the `PATIENT` role. Full medical records,
 real payment processing, refresh tokens, and deployment manifests are not yet
-implemented. Authentication still lacks production controls such as rate
-limiting and abuse monitoring. Email and password recovery require working
-SMTP configuration.
+implemented. Authentication rate limiting is an in-memory, per-instance
+control; it resets on restart and does not coordinate multiple application
+instances, so production deployments should use a shared rate-limit store and
+trusted-proxy configuration. Email and password recovery require working SMTP
+configuration.
 
 ## Backend setup
 
@@ -205,7 +207,10 @@ API endpoints (base URL `http://localhost:8080/api`):
   consumes the token. Links expire after 24 hours. Existing accounts remain
   verified during migration.
 - `POST /auth/login`: same JSON; returns `accessToken`, `tokenType`, and
-  `expiresIn` in seconds.
+  `expiresIn` in seconds. Login requests are limited to 30 per minute per
+  client IP, with an additional limit of five failed attempts per email per
+  15-minute window. A successful login clears that email's failed-attempt
+  counter.
 - `POST /auth/change-password`: authenticated; body
   `{"currentPassword":"the-current-password","newPassword":"a-new-long-password"}`.
   Returns 204 and invalidates all existing access tokens for the account.
@@ -217,6 +222,12 @@ API endpoints (base URL `http://localhost:8080/api`):
   `{"token":"the-single-use-email-token","newPassword":"a-new-long-password"}`.
   Returns 204 on success, consumes the token, and invalidates all existing
   access tokens. Reset links expire after 30 minutes.
+- Public registration is limited to 10 requests per hour per client IP.
+  Password-reset and email-verification requests are each limited to 10 per
+  hour per client IP; token redemption for either flow is limited to 20 per
+  minute per client IP. Limited requests return HTTP 429 with a generic error
+  and a `Retry-After` header. Client addresses use the direct connection
+  address; forwarded headers are not trusted by default.
 - `GET /auth/me`: send `Authorization: Bearer <accessToken>`.
 - `GET /patients/me`, `PUT /patients/me`: the authenticated patient's own
   profile. The `PUT` body is `{"name":"Demo Patient","phone":"555-0101"}`;
