@@ -22,6 +22,8 @@ incorrect.
   tracking, and appointment-scoped demo notes and prescriptions.
 - Patient check-in from 30 minutes before through 30 minutes after a visit starts,
   with a doctor waiting room ordered by arrival and an in-progress visit state.
+- Doctor-authored visit summaries and follow-up instructions for completed visits,
+  with patient access, an optional follow-up-date reminder, and audited edits.
 - Doctor-managed weekly availability in an IANA time zone, date-specific time off, and a
   patient-facing list of open 30-minute slots.
 - Time-off conflict review and in-app notices for affected patients.
@@ -342,6 +344,15 @@ API endpoints (base URL `http://localhost:8080/api`):
   ongoing conditions; past or terminal appointments are not eligible.
   Successful access is audited without recording those values. Use synthetic
   data only.
+- `GET /appointments/{id}/visit-summary`: the appointment's patient and assigned
+  doctor only, after completion. Returns `204` until a summary is published.
+- `PUT /appointments/{id}/visit-summary`: assigned doctor only, after completion;
+  body
+  `{"summary":"Synthetic visit summary","followUpInstructions":"Synthetic instructions","followUpDate":"2030-01-02"}`.
+  The follow-up date is optional and cannot be in the past. A selected date
+  triggers one in-app patient reminder on that UTC calendar date. Summary edits
+  are recorded in appointment activity without copying summary text into audit
+  events.
 - `GET /appointments`: patients see their own, doctors see theirs, and admins
   see all. Responses include `checkedInAt` when the patient has checked in.
 - `POST /appointments/{id}/check-in`: owning patient only; check in to a scheduled
@@ -388,10 +399,10 @@ API endpoints (base URL `http://localhost:8080/api`):
   automatically marked `CLOSED` when the appointment is cancelled or completed.
   - `GET /appointments/{id}/activity`: the appointment's patient and assigned
     doctor only. Returns recorded booking, check-in, visit-state, status,
-    rescheduling and reschedule-request events in chronological order, with the
-    actor, role and timestamp. Successful reschedules include the previous and
-    new times. This is a workflow summary, not a complete audit log; earlier
-    events not captured by existing event records cannot be reconstructed.
+    rescheduling, reschedule-request and visit-summary events in chronological
+    order, with the actor, role and timestamp. Successful reschedules include the
+    previous and new times. This is a workflow summary, not a complete audit log;
+    earlier events not captured by existing event records cannot be reconstructed.
   - `PATCH /appointments/{id}/status`: body `{"status":"CONFIRMED"}`. A doctor
     can confirm a scheduled appointment, start a checked-in visit with
     `IN_PROGRESS`, or complete a confirmed or in-progress appointment;
@@ -421,9 +432,10 @@ API endpoints (base URL `http://localhost:8080/api`):
   `resourceId`; invoice notifications use the invoice ID. Booking and patient
   rescheduling create in-app notices for both participants; status changes
   notify the other participant. Booking, status, rescheduling and reminder
-  notices link back to the appointment. Booking confirmations and appointment
-  changes are emailed to the relevant participants. Reminder emails are
-  opt-in; there is no SMS delivery.
+  notices link back to the appointment. Summary publication and follow-up
+  reminders notify the patient in-app. Booking confirmations and appointment
+  changes are emailed to the relevant participants. Appointment reminder
+  emails are opt-in; there is no SMS delivery.
 - `GET /notification-preferences`: returns the signed-in user's reminder
   delivery settings. `PUT /notification-preferences` replaces all settings;
   for example

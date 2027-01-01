@@ -3,7 +3,6 @@ import { authGuard, roleGuard } from './core/auth.guard';
 import { AuthPage } from './pages/auth.page';
 import { OverviewPage } from './pages/overview.page';
 import { DoctorsPage } from './pages/doctors.page';
-import { AppointmentsPage } from './pages/appointments.page';
 import { InvoicesPage } from './pages/invoices.page';
 import { NotificationsPage } from './pages/notifications.page';
 import { AuditPage } from './pages/audit.page';
@@ -18,7 +17,7 @@ export const routes: Routes = [
   { path: 'login', component: AuthPage },
   { path: '', component: OverviewPage, canActivate: [authGuard] },
   { path: 'doctors', component: DoctorsPage, canActivate: [authGuard] },
-  { path: 'appointments', component: AppointmentsPage, canActivate: [authGuard] },
+  { path: 'appointments', loadComponent: () => import('./pages/appointments.page').then(m => m.AppointmentsPage), canActivate: [authGuard] },
   { path: 'availability', component: AvailabilityPage, canActivate: [authGuard, roleGuard('DOCTOR')] },
   { path: 'doctor/reviews', component: DoctorReviewsPage, canActivate: [authGuard, roleGuard('DOCTOR')] },
   { path: 'doctor/shared-medical-history', loadComponent: () => import('./pages/shared-medical-history.page').then(m => m.SharedMedicalHistoryPage), canActivate: [authGuard, roleGuard('DOCTOR')] },
