@@ -8,8 +8,8 @@ import { DoctorsPage } from './doctors.page';
 describe('available appointment slots', () => {
   const api = { get: vi.fn(), post: vi.fn() };
   const doctors = [
-    { id: 1, name: 'First Doctor', specialization: 'General' },
-    { id: 2, name: 'Second Doctor', specialization: 'General' },
+    { id: 1, name: 'First Doctor', specialization: 'General', timezone: 'UTC' },
+    { id: 2, name: 'Second Doctor', specialization: 'General', timezone: 'UTC' },
   ];
 
   beforeEach(() => {
@@ -31,7 +31,8 @@ describe('available appointment slots', () => {
     vi.stubEnv('TZ', 'America/Los_Angeles');
     vi.setSystemTime(new Date(2090, 0, 2));
     const lateSlot = '2090-01-03T07:30:00Z';
-    api.get.mockImplementation((path: string) => path === '/doctors' ? of(doctors) : of([lateSlot]));
+    api.get.mockImplementation((path: string) => path === '/doctors'
+      ? of([doctors[0]]) : of([lateSlot]));
     const fixture = TestBed.createComponent(DoctorsPage);
     fixture.detectChanges();
     await fixture.whenStable();

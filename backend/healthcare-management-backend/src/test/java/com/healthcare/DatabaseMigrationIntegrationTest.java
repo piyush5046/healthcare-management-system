@@ -31,7 +31,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
     @Test
     void upgradesLegacySchemaWithoutLosingData() {
         Assumptions.assumeTrue(System.getenv("HEALTHCARE_MYSQL_TEST_URL") != null);
-        assertEquals(2, flyway.info().applied().length);
+        assertEquals(3, flyway.info().applied().length);
 
         jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (1,'patient@example.test','demo','PATIENT')");
         jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (2,'doctor@example.test','demo','DOCTOR')");
@@ -42,6 +42,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
                 "VALUES (1,1,'APPOINTMENT_BOOKED',1,NOW())");
         jdbc.execute("DROP TABLE appointment_reschedule_requests");
         jdbc.execute("DROP TABLE appointment_reschedules");
+        jdbc.execute("ALTER TABLE doctors DROP COLUMN timezone_id");
         jdbc.execute("ALTER TABLE notifications DROP CHECK chk_notification_type");
         jdbc.execute("ALTER TABLE notifications MODIFY COLUMN type " +
                 "ENUM('APPOINTMENT_BOOKED','APPOINTMENT_STATUS_CHANGED','PRESCRIPTION_ADDED','NOTE_ADDED'," +
@@ -54,9 +55,10 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
 
         Flyway upgrade = Flyway.configure().dataSource(dataSource).baselineVersion("0")
                 .baselineOnMigrate(true).load();
-        assertEquals(2, upgrade.migrate().migrationsExecuted);
+        assertEquals(3, upgrade.migrate().migrationsExecuted);
         assertEquals(0, upgrade.migrate().migrationsExecuted);
         assertEquals("CONFIRMED", jdbc.queryForObject("SELECT status FROM appointments WHERE id=1", String.class));
+        assertEquals("UTC", jdbc.queryForObject("SELECT timezone_id FROM doctors WHERE id=1", String.class));
         assertEquals("APPOINTMENT_BOOKED", jdbc.queryForObject("SELECT type FROM notifications WHERE id=1", String.class));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM appointment_reschedules", Integer.class));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM appointment_reschedule_requests", Integer.class));

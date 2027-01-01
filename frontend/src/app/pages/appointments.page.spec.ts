@@ -22,7 +22,7 @@ describe('appointment rescheduling', () => {
     auth.account.mockReturnValue({ id: 2, role: 'PATIENT' });
     api.get.mockImplementation((path: string) => {
       if (path === '/appointments') return of([original]);
-      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General' }]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
       return path.includes('/slots?') ? of([target]) : of([]);
     });
     TestBed.configureTestingModule({
@@ -38,7 +38,7 @@ describe('appointment rescheduling', () => {
     const earlySlot = '2090-01-01T20:00:00Z';
     api.get.mockImplementation((path: string) => {
       if (path === '/appointments') return of([original]);
-      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General' }]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
       return path.includes('/slots?') ? of([earlySlot]) : of([]);
     });
     api.patch.mockReturnValue(of({ ...original, startsAt: earlySlot }));
@@ -114,7 +114,7 @@ describe('appointment rescheduling', () => {
     const responses: Subject<string[]>[] = [];
     api.get.mockImplementation((path: string) => {
       if (path === '/appointments') return of([original]);
-      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General' }]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
       const response = new Subject<string[]>();
       responses.push(response);
       return response;
@@ -167,7 +167,7 @@ describe('appointment rescheduling', () => {
     TestBed.overrideProvider(ActivatedRoute, { useValue: { snapshot: { queryParamMap: convertToParamMap({ appointmentId: '1' }) } } });
     api.get.mockImplementation((path: string) => {
       if (path === '/appointments') return of([original]);
-      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General' }]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
       if (path.endsWith('/reschedule-history')) return of([{
         id: 10, actorId: 2, actorRole: 'PATIENT', previousStartsAt: original.startsAt,
         newStartsAt: target, changedAt: '2027-01-01T10:00:00Z',
@@ -200,7 +200,7 @@ describe('appointment rescheduling', () => {
     let historyFails = true;
     api.get.mockImplementation((path: string) => {
       if (path === '/appointments') return of([original]);
-      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General' }]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
       if (path.endsWith('/reschedule-history') && historyFails) return throwError(() => new Error('offline'));
       return of([]);
     });
@@ -226,7 +226,7 @@ describe('appointment rescheduling', () => {
     const firstHistory = new Subject<unknown[]>();
     api.get.mockImplementation((path: string) => {
       if (path === '/appointments') return of([original, { ...original, id: 2 }]);
-      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General' }]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
       if (path === '/appointments/1/reschedule-history') return firstHistory;
       if (path === '/appointments/2/reschedule-history') return of([{
         id: 20, actorId: 2, actorRole: 'PATIENT', previousStartsAt: original.startsAt,
@@ -262,7 +262,7 @@ describe('appointment rescheduling', () => {
     let submitted = false;
     api.get.mockImplementation((path: string) => {
       if (path === '/appointments') return of([confirmed]);
-      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General' }]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
       if (path.includes('/slots?')) return of([target]);
       if (path.endsWith('/reschedule-requests')) return of(submitted ? [pending] : []);
       return of([]);
@@ -311,7 +311,7 @@ describe('appointment rescheduling', () => {
       requestedAt: '2027-01-01T10:00:00Z', resolvedAt: null };
     api.get.mockImplementation((path: string) => {
       if (path === '/appointments') return of([confirmed]);
-      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General' }]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
       if (path.endsWith('/reschedule-requests')) return of([pending]);
       return of([]);
     });
@@ -341,7 +341,7 @@ describe('appointment rescheduling', () => {
       requestedAt: '2027-01-01T10:00:00Z', resolvedAt: null };
     api.get.mockImplementation((path: string) => {
       if (path === '/appointments') return of([{ ...original, status: 'CONFIRMED' }]);
-      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General' }]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
       return path.endsWith('/reschedule-requests') ? of([pending]) : of([]);
     });
     api.post.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409 })));

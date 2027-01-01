@@ -15,7 +15,7 @@ incorrect.
 - Patient booking, rescheduling and cancellation, confirmed-visit rescheduling
   requests, rescheduling history, doctor confirmation and completion, and
   appointment-scoped demo notes and prescriptions.
-- Doctor-managed weekly UTC availability, date-specific time off, and a
+- Doctor-managed weekly availability in an IANA time zone, date-specific time off, and a
   patient-facing list of open 30-minute slots.
 - Time-off conflict review and in-app notices for affected patients.
 - Admin-managed demo invoices, in-app notifications and selected audit events.
@@ -99,10 +99,16 @@ the demo administrator to create a doctor account. Doctor accounts can then
 sign in separately. Use synthetic data only.
 
 Doctors must set and save weekly availability before patients can book.
-Schedules use UTC, can have multiple non-overlapping ranges per day, and repeat
-every week. A range may end at 24:00 UTC; overnight hours require separate
-ranges on the two days. Doctors can also block a full date or selected hours
-without changing the weekly schedule. Overlapping time-off blocks combine;
+Schedules use the doctor's selected IANA time zone (UTC for existing doctors
+until changed), can have multiple non-overlapping ranges per day, and repeat
+every week. A range may end at 24:00 local time; overnight hours require
+separate ranges on the two days. Nonexistent spring-forward slots are skipped;
+repeated fall-back slots are offered twice with distinct UTC offsets. Doctors
+can also block a full local date or selected hours without changing the weekly
+schedule. A time-off interval during a fall-back overlap applies to both
+occurrences. Changing the doctor's time zone reinterprets saved weekly hours
+and time-off dates; existing appointments remain at their UTC instants.
+Overlapping time-off blocks combine;
 all blocks affecting a slot must be removed to reopen it. Adding time off or
 removing hours does not cancel existing appointments. Before confirming time
 off, doctors review upcoming scheduled and confirmed appointments in the
@@ -129,7 +135,7 @@ not include status changes or failed requests and is not a compliance audit.
 Booking and rescheduling use the browser's local date and time zone, with each
 slot's UTC offset shown to distinguish repeated daylight-saving times. The
 application sends and stores appointment instants in UTC. Doctor availability
-and time-off schedules remain in UTC.
+and time-off schedules use the doctor's configured time zone.
 
 The access token is stored in memory only: refreshing the page signs you out.
 It expires after 15 minutes, and there is no refresh-token flow. Demo billing
@@ -162,17 +168,21 @@ API endpoints (base URL `http://localhost:8080/api`):
   `GET` returns 404 until a profile is saved.
 - `POST /doctors`: admin only, creates a doctor account and profile; body
   `{"email":"doctor@example.com","password":"a-long-password","name":"Demo Doctor","specialization":"General"}`.
-- `GET /doctors`: authenticated doctor directory.
-- `GET /doctors/me/availability`: the signed-in doctor's recurring schedule.
+- `GET /doctors`: authenticated doctor directory. Each doctor includes a
+  `timezone` IANA time-zone ID.
+- `GET /doctors/me/availability`: the signed-in doctor's recurring schedule
+  and time zone, for example `{"timezone":"America/New_York","windows":[]}`.
 - `PUT /doctors/me/availability`: doctor only; replaces the entire weekly
-  schedule. Example:
-  `{"windows":[{"day":"MONDAY","startMinute":540,"endMinute":1020}]}`.
-  Minutes are measured from midnight UTC, use 30-minute boundaries, and end
-  minutes may be 1440. Ranges on the same day must not overlap. An empty
-  `windows` array closes the schedule. Previously booked visits are retained.
+  schedule and sets its time zone. Example:
+  `{"timezone":"America/New_York","windows":[{"day":"MONDAY","startMinute":540,"endMinute":1020}]}`.
+  Minutes are measured from midnight in that zone, use 30-minute boundaries,
+  and end minutes may be 1440. Ranges on the same day must not overlap. An
+  empty `windows` array closes the schedule. Omitting `timezone` preserves
+  the current setting. Previously booked visits are retained at their UTC
+  instants.
 - `GET /doctors/me/time-off`: list the signed-in doctor's date-specific blocks.
 - `POST /doctors/me/time-off/preview`: doctor only; review upcoming scheduled
-  and confirmed appointments for a UTC block, for example
+  and confirmed appointments for a block in the doctor's time zone, for example
   `{"date":"2030-01-07","startMinute":540,"endMinute":600}`. Returns
   appointment IDs, patient IDs, start times and statuses. Boundaries are in
   30-minute increments, and `0` to `1440` covers the whole day.
@@ -187,13 +197,13 @@ API endpoints (base URL `http://localhost:8080/api`):
   Slots reopen only if weekly availability permits them, no other block
   overlaps, and no active appointment already occupies them.
 - `GET /doctors/{id}/slots?date=2030-01-07`: authenticated users can list
-  future, unbooked slots on the UTC date. The result is a JSON array of UTC
-  timestamps. The list is advisory: another booking or schedule change may
+  future, unbooked slots on the date in that doctor's time zone. The result is
+  a JSON array of UTC timestamps. The list is advisory: another booking or schedule change may
   make a slot unavailable before it is submitted.
 - `POST /appointments`: patient only, body
-  `{"doctorId":1,"startsAt":"2030-01-01T10:00:00Z"}`. Use a future UTC
-  time at a 30-minute boundary within the doctor's saved availability and
-  outside time-off blocks. A doctor can have only one non-cancelled appointment
+  `{"doctorId":1,"startsAt":"2030-01-01T14:00:00Z"}`. Use a future UTC instant
+  returned from the doctor's saved availability and outside time-off blocks. A
+  doctor can have only one non-cancelled appointment
   per slot. Existing doctors start
   with no availability and must set their schedules before new bookings.
 - `GET /appointments`: patients see their own, doctors see theirs, and admins

@@ -40,9 +40,9 @@ public class DoctorController {
                                @NotBlank @Size(min = 12, max = 72) String password,
                                @NotBlank @Size(max = 120) String name,
                                @NotBlank @Size(max = 120) String specialization) { }
-    public record DoctorResponse(Long id, String name, String specialization) {
+    public record DoctorResponse(Long id, String name, String specialization, String timezone) {
         static DoctorResponse from(Doctor doctor) {
-            return new DoctorResponse(doctor.getId(), doctor.getName(), doctor.getSpecialization());
+            return new DoctorResponse(doctor.getId(), doctor.getName(), doctor.getSpecialization(), doctor.getTimezone());
         }
     }
 

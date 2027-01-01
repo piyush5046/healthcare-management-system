@@ -18,7 +18,9 @@ import jakarta.validation.constraints.Size;
 import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.DateTimeException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -55,7 +57,8 @@ public class AvailabilityService {
             return new Window(item.getDay(), item.getStartMinute(), item.getEndMinute());
         }
     }
-    public record Schedule(@NotNull @Size(max = 336) List<@NotNull @Valid Window> windows) { }
+    public record Schedule(@Size(max = 64) String timezone,
+                           @NotNull @Size(max = 336) List<@NotNull @Valid Window> windows) { }
     public record TimeOffRequest(@NotNull LocalDate date, @NotNull @Min(0) @Max(1410) Integer startMinute,
                                  @NotNull @Min(30) @Max(1440) Integer endMinute) { }
     public record TimeOffResponse(Long id, LocalDate date, int startMinute, int endMinute) {
@@ -77,11 +80,13 @@ public class AvailabilityService {
     @Transactional(readOnly = true)
     public Schedule ownSchedule(Long userId) {
         Doctor doctor = doctors.findByUserId(userId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-        return schedule(doctor.getId());
+        return schedule(doctor);
     }
 
     @Transactional
     public Schedule replace(Long userId, Schedule request) {
+        String timezone = request.timezone();
+        if (timezone != null) validateTimezone(timezone);
         List<Window> sorted = request.windows().stream()
                 .sorted(Comparator.comparing(Window::day).thenComparing(Window::startMinute)).toList();
         Window previous = null;
@@ -95,11 +100,23 @@ public class AvailabilityService {
         }
         Doctor doctor = doctors.findByUserIdForUpdate(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        if (timezone != null) doctor.setTimezone(timezone);
         availability.deleteByDoctorId(doctor.getId());
         availability.saveAll(sorted.stream()
                 .map(window -> new DoctorAvailability(doctor, window.day(), window.startMinute(), window.endMinute())).toList());
         audit.record(userId, "AVAILABILITY_UPDATED", "DOCTOR", doctor.getId());
-        return new Schedule(sorted);
+        return schedule(doctor, sorted);
+    }
+
+    private ZoneId validateTimezone(String timezone) {
+        if (!ZoneId.getAvailableZoneIds().contains(timezone)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use a valid IANA time zone");
+        }
+        try {
+            return ZoneId.of(timezone);
+        } catch (DateTimeException error) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use a valid IANA time zone", error);
+        }
     }
 
     @Transactional(readOnly = true)
@@ -121,7 +138,7 @@ public class AvailabilityService {
     public List<Conflict> previewTimeOff(Long userId, TimeOffRequest request) {
         validateTimeOff(request);
         Doctor doctor = doctors.findByUserId(userId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-        return conflicts(doctor.getId(), request, false).stream().map(Conflict::from).toList();
+        return conflicts(doctor, request, false).stream().map(Conflict::from).toList();
     }
 
     @Transactional
@@ -130,7 +147,7 @@ public class AvailabilityService {
         validateTimeOff(request);
         Doctor doctor = doctors.findByUserIdForUpdate(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-        List<Appointment> conflicts = conflicts(doctor.getId(), request, true);
+        List<Appointment> conflicts = conflicts(doctor, request, true);
         Set<Acknowledgement> actual = conflicts.stream()
                 .map(a -> new Acknowledgement(a.getId(), a.getStartsAt(), a.getStatus()))
                 .collect(Collectors.toSet());
@@ -145,13 +162,17 @@ public class AvailabilityService {
         return TimeOffResponse.from(block);
     }
 
-    private List<Appointment> conflicts(Long doctorId, TimeOffRequest request, boolean lock) {
-        Instant midnight = request.date().atStartOfDay().toInstant(ZoneOffset.UTC);
-        Instant start = midnight.plusSeconds(request.startMinute() * 60L);
-        Instant end = midnight.plusSeconds(request.endMinute() * 60L);
+    private List<Appointment> conflicts(Doctor doctor, TimeOffRequest request, boolean lock) {
+        Long doctorId = doctor.getId();
+        ZoneId zone = validateTimezone(doctor.getTimezone());
+        Set<Instant> affectedSlots = new java.util.HashSet<>();
+        for (int minute = request.startMinute(); minute < request.endMinute(); minute += 30) {
+            affectedSlots.addAll(instantsAt(request.date(), minute, zone));
+        }
+        if (affectedSlots.isEmpty()) return List.of();
         List<Appointment.Status> statuses = List.of(Appointment.Status.SCHEDULED, Appointment.Status.CONFIRMED);
-        return lock ? appointments.findConflictsForUpdate(doctorId, start, end, Instant.now(), statuses)
-                : appointments.findConflicts(doctorId, start, end, Instant.now(), statuses);
+        return lock ? appointments.findConflictsAtSlotsForUpdate(doctorId, affectedSlots, Instant.now(), statuses)
+                : appointments.findConflictsAtSlots(doctorId, affectedSlots, Instant.now(), statuses);
     }
 
     @Transactional
@@ -166,11 +187,12 @@ public class AvailabilityService {
 
     @Transactional(readOnly = true)
     public List<Instant> availableSlots(Long doctorId, LocalDate date) {
-        if (!doctors.existsById(doctorId)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        Doctor doctor = doctors.findById(doctorId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         if (date.getYear() > 9998) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Date is out of range");
-        if (date.isBefore(LocalDate.now(ZoneOffset.UTC))) return List.of();
-        Instant start = date.atStartOfDay().toInstant(ZoneOffset.UTC);
-        Instant end = date.plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+        ZoneId zone = validateTimezone(doctor.getTimezone());
+        if (date.isBefore(LocalDate.now(zone))) return List.of();
+        Instant start = date.atStartOfDay(zone).toInstant();
+        Instant end = date.plusDays(1).atStartOfDay(zone).toInstant();
         Set<Instant> booked = appointments.findByDoctorIdAndStartsAtGreaterThanEqualAndStartsAtLessThanAndStatusNot(
                 doctorId, start, end, Appointment.Status.CANCELLED).stream()
                 .map(Appointment::getStartsAt).collect(Collectors.toSet());
@@ -179,11 +201,12 @@ public class AvailabilityService {
         List<Instant> result = new ArrayList<>();
         for (DoctorAvailability window : availability.findByDoctorIdAndDay(doctorId, date.getDayOfWeek())) {
             for (int minute = window.getStartMinute(); minute < window.getEndMinute(); minute += 30) {
-                Instant slot = start.plusSeconds(minute * 60L);
-                int slotMinute = minute;
-                boolean blocked = blocks.stream().anyMatch(block -> block.getStartMinute() < slotMinute + 30
-                        && block.getEndMinute() > slotMinute);
-                if (slot.isAfter(now) && !booked.contains(slot) && !blocked) result.add(slot);
+                for (Instant slot : instantsAt(date, minute, zone)) {
+                    int slotMinute = minute;
+                    boolean blocked = blocks.stream().anyMatch(block -> block.getStartMinute() < slotMinute + 30
+                            && block.getEndMinute() > slotMinute);
+                    if (slot.isAfter(now) && !booked.contains(slot) && !blocked) result.add(slot);
+                }
             }
         }
         result.sort(Comparator.naturalOrder());
@@ -191,16 +214,27 @@ public class AvailabilityService {
     }
 
     public boolean covers(Long doctorId, Instant slot) {
-        var utc = slot.atOffset(ZoneOffset.UTC);
-        int minute = utc.getHour() * 60 + utc.getMinute();
-        return availability.findByDoctorIdAndDay(doctorId, utc.getDayOfWeek()).stream()
+        Doctor doctor = doctors.findById(doctorId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        var local = slot.atZone(validateTimezone(doctor.getTimezone()));
+        int minute = local.getHour() * 60 + local.getMinute();
+        return local.getSecond() == 0 && slot.getNano() == 0 && minute % 30 == 0
+                && availability.findByDoctorIdAndDay(doctorId, local.getDayOfWeek()).stream()
                 .anyMatch(window -> window.getStartMinute() <= minute && minute + 30 <= window.getEndMinute())
                 && !timeOff.existsByDoctorIdAndDateAndStartMinuteLessThanAndEndMinuteGreaterThan(
-                        doctorId, utc.toLocalDate(), minute + 30, minute);
+                        doctorId, local.toLocalDate(), minute + 30, minute);
     }
 
-    private Schedule schedule(Long doctorId) {
-        return new Schedule(availability.findByDoctorId(doctorId).stream().map(Window::from)
+    private List<Instant> instantsAt(LocalDate date, int minute, ZoneId zone) {
+        LocalDateTime local = date.atStartOfDay().plusMinutes(minute);
+        return zone.getRules().getValidOffsets(local).stream().map(offset -> local.toInstant(offset)).toList();
+    }
+
+    private Schedule schedule(Doctor doctor) {
+        return schedule(doctor, availability.findByDoctorId(doctor.getId()).stream().map(Window::from)
                 .sorted(Comparator.comparing(Window::day).thenComparing(Window::startMinute)).toList());
+    }
+
+    private Schedule schedule(Doctor doctor, List<Window> windows) {
+        return new Schedule(doctor.getTimezone(), windows);
     }
 }

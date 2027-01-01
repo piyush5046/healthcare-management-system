@@ -84,7 +84,9 @@ export class DoctorsPage implements OnInit {
     if (!doctorId || !date) { this.slotsLoading.set(false); return; }
     this.slotsLoading.set(true);
     try {
-      const slots = await firstValueFrom(localSlots(this.api, doctorId, date));
+      const doctor = this.doctors().find(item => item.id === doctorId);
+      if (!doctor) throw new Error('Doctor details are unavailable. Refresh the directory and try again.');
+      const slots = await firstValueFrom(localSlots(this.api, doctorId, date, doctor.timezone));
       if (request === this.slotRequest) {
         this.slots.set(slots);
         this.slotsLoaded.set(true);

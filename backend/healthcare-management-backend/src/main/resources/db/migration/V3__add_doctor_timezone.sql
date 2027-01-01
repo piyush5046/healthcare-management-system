@@ -1,0 +1,2 @@
+ALTER TABLE doctors
+    ADD COLUMN timezone_id VARCHAR(64) NOT NULL DEFAULT 'UTC';
