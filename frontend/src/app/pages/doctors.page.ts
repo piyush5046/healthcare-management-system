@@ -5,7 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { formatLocalSlot, localDate, localSlots, localTimeZone } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
-import { Appointment, Doctor } from '../core/models';
+import { Appointment, Doctor, PublicDoctorReview } from '../core/models';
 
 @Component({
   imports: [CommonModule, FormsModule],
@@ -15,7 +15,23 @@ import { Appointment, Doctor } from '../core/models';
     @if (success()) { <div class="notice success" role="status">{{ success() }}</div> }
     <div class="two-column"><section class="card"><div class="card-header"><div><div class="eyebrow">DIRECTORY</div><h2>Our doctors</h2></div><button class="button subtle" type="button" (click)="load()" [disabled]="loading()">Refresh</button></div>
       @if (loading()) { <div class="loading">Loading doctors…</div> } @else if (doctors().length === 0) { <div class="empty"><span class="empty-icon">✚</span><strong>No doctors yet</strong><p>An administrator can add a demo doctor.</p></div> }
-      @for (doctor of doctors(); track doctor.id) { <div class="list-row doctor-row"><div class="list-avatar">{{ doctor.name.charAt(0).toUpperCase() }}</div><div class="row-main"><strong>{{ doctor.name }}</strong><small>{{ doctor.specialization }} · Doctor #{{ doctor.id }}</small>@if ((doctor.reviewCount ?? 0) > 0) { <small class="doctor-rating" aria-label="Average patient rating">★ {{ doctor.averageRating | number:'1.1-1' }} · {{ doctor.reviewCount }} {{ doctor.reviewCount === 1 ? 'review' : 'reviews' }}</small> } @else { <small class="muted">No reviews yet</small> }</div>@if (auth.account()?.role === 'PATIENT') { <button class="button subtle" type="button" (click)="select(doctor.id)" [disabled]="busy()">Book</button> }</div> }
+      @for (doctor of doctors(); track doctor.id) {
+        <div class="list-row doctor-row"><div class="list-avatar">{{ doctor.name.charAt(0).toUpperCase() }}</div><div class="row-main"><strong>{{ doctor.name }}</strong><small>{{ doctor.specialization }} · Doctor #{{ doctor.id }}</small>@if ((doctor.reviewCount ?? 0) > 0) { <small class="doctor-rating" aria-label="Average patient rating">★ {{ doctor.averageRating | number:'1.1-1' }} · {{ doctor.reviewCount }} {{ doctor.reviewCount === 1 ? 'review' : 'reviews' }}</small> } @else { <small class="muted">No reviews yet</small> }</div><button class="button subtle" type="button" (click)="toggleReviews(doctor.id)" [attr.aria-expanded]="expandedReviewsDoctorId() === doctor.id" [disabled]="reviewLoadingId() !== null">{{ expandedReviewsDoctorId() === doctor.id ? 'Hide reviews' : 'Read reviews' }}</button>@if (auth.account()?.role === 'PATIENT') { <button class="button subtle" type="button" (click)="select(doctor.id)" [disabled]="busy()">Book</button> }</div>
+        @if (expandedReviewsDoctorId() === doctor.id) {
+          <div class="doctor-reviews">
+            @if (reviewLoadingId() === doctor.id) { <div class="loading">Loading reviews…</div> }
+            @else if (reviewErrors()[doctor.id]) { <div class="notice error" role="alert">{{ reviewErrors()[doctor.id] }}</div> }
+            @else if ((doctorReviews()[doctor.id] ?? []).length === 0) { <p class="muted">No visible reviews yet.</p> }
+            @else { @for (review of doctorReviews()[doctor.id]; track review.id) {
+              <article class="doctor-review">
+                <p class="doctor-review-rating" [attr.aria-label]="review.rating + ' out of 5 stars'">{{ review.rating }} / 5 stars · {{ review.createdAt | date:'mediumDate' }}</p>
+                <p class="moderation-comment">{{ review.comment || 'No written comment.' }}</p>
+                @if (review.doctorResponse) { <div class="doctor-review-response"><strong>Doctor response</strong><p>{{ review.doctorResponse }}</p></div> }
+              </article>
+            } }
+          </div>
+        }
+      }
     </section>
     @if (auth.account()?.role === 'PATIENT') {
       <section class="card"><div class="eyebrow">MAKE AN APPOINTMENT</div><h2>Book a visit</h2><p class="muted">Choose a doctor and an available 30-minute slot.</p><form #bookingForm="ngForm" (ngSubmit)="book()" class="form-stack">
@@ -49,6 +65,10 @@ export class DoctorsPage implements OnInit {
   protected readonly busy = signal(false);
   protected readonly error = signal('');
   protected readonly success = signal('');
+  protected readonly expandedReviewsDoctorId = signal<number | null>(null);
+  protected readonly doctorReviews = signal<Record<number, PublicDoctorReview[]>>({});
+  protected readonly reviewLoadingId = signal<number | null>(null);
+  protected readonly reviewErrors = signal<Record<number, string>>({});
   protected readonly slots = signal<string[]>([]);
   protected readonly slotsLoading = signal(false);
   protected readonly slotsLoaded = signal(false);
@@ -71,6 +91,29 @@ export class DoctorsPage implements OnInit {
   protected select(id: number | null): void {
     this.doctorId = id;
     void this.loadSlots();
+  }
+
+  protected async toggleReviews(doctorId: number): Promise<void> {
+    if (this.expandedReviewsDoctorId() === doctorId) {
+      this.expandedReviewsDoctorId.set(null);
+      return;
+    }
+    this.expandedReviewsDoctorId.set(doctorId);
+    if (this.doctorReviews()[doctorId] !== undefined) return;
+    this.reviewLoadingId.set(doctorId);
+    this.reviewErrors.update(errors => {
+      const next = { ...errors };
+      delete next[doctorId];
+      return next;
+    });
+    try {
+      const reviews = await firstValueFrom(this.api.get<PublicDoctorReview[]>(`/doctors/${doctorId}/reviews`));
+      this.doctorReviews.update(items => ({ ...items, [doctorId]: reviews }));
+    } catch (error: unknown) {
+      this.reviewErrors.update(errors => ({ ...errors, [doctorId]: errorMessage(error) }));
+    } finally {
+      if (this.reviewLoadingId() === doctorId) this.reviewLoadingId.set(null);
+    }
   }
 
   protected async loadSlots(preserveError = false): Promise<void> {

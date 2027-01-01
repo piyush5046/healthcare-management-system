@@ -13,6 +13,8 @@ public interface DoctorReviewRepository extends JpaRepository<DoctorReview, Long
     Optional<DoctorReview> findByAppointmentId(Long appointmentId);
     boolean existsByAppointmentId(Long appointmentId);
     List<DoctorReview> findTop100ByOrderByCreatedAtDesc();
+    List<DoctorReview> findTop100ByAppointment_Doctor_IdAndHiddenFalseOrderByCreatedAtDesc(Long doctorId);
+    List<DoctorReview> findTop100ByAppointment_Doctor_User_IdOrderByCreatedAtDesc(Long doctorUserId);
 
     @Query("select r.appointment.doctor.id as doctorId, avg(r.rating) as averageRating, " +
             "count(r.id) as reviewCount from DoctorReview r where r.hidden = false " +

@@ -38,7 +38,8 @@ describe('available appointment slots', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;
-    root.querySelector<HTMLButtonElement>('.doctor-row button')!.click();
+    Array.from(root.querySelectorAll<HTMLButtonElement>('.doctor-row button'))
+      .find(button => button.textContent?.trim() === 'Book')!.click();
     await fixture.whenStable();
     fixture.detectChanges();
     const select = root.querySelector<HTMLSelectElement>('select[name="startsAt"]')!;
@@ -60,7 +61,8 @@ describe('available appointment slots', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;
-    root.querySelector<HTMLButtonElement>('.doctor-row button')!.click();
+    Array.from(root.querySelectorAll<HTMLButtonElement>('.doctor-row button'))
+      .find(button => button.textContent?.trim() === 'Book')!.click();
     await fixture.whenStable();
     fixture.detectChanges();
     const select = root.querySelector<HTMLSelectElement>('select[name="startsAt"]')!;
@@ -86,7 +88,8 @@ describe('available appointment slots', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;
-    const buttons = root.querySelectorAll<HTMLButtonElement>('.doctor-row button');
+    const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>('.doctor-row button'))
+      .filter(button => button.textContent?.trim() === 'Book');
     buttons[0].click();
     buttons[1].click();
     second.next(['2090-01-02T11:00:00Z']);
@@ -112,5 +115,27 @@ describe('available appointment slots', () => {
     fixture.detectChanges();
 
     expect(fixture.nativeElement.textContent).toContain('★ 4.5 · 2 reviews');
+  });
+
+  it('shows visible patient reviews and doctor responses on demand', async () => {
+    api.get.mockImplementation((path: string) => path === '/doctors'
+      ? of([doctors[0]])
+      : of([{
+        id: 8, rating: 5, comment: 'Helpful visit', createdAt: '2090-01-01T10:00:00Z',
+        doctorResponse: 'Thank you for sharing.', doctorResponseAt: '2090-01-01T11:00:00Z',
+      }]));
+    const fixture = TestBed.createComponent(DoctorsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const root: HTMLElement = fixture.nativeElement;
+    root.querySelector<HTMLButtonElement>('.doctor-row button')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.get).toHaveBeenCalledWith('/doctors/1/reviews');
+    expect(root.textContent).toContain('Helpful visit');
+    expect(root.textContent).toContain('Thank you for sharing.');
   });
 });

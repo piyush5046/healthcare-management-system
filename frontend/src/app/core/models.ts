@@ -13,6 +13,11 @@ export interface Doctor {
   reviewCount?: number;
 }
 export interface DoctorReview { id: number; rating: number; comment: string | null; createdAt: string }
+export interface PublicDoctorReview extends DoctorReview {
+  doctorResponse: string | null;
+  doctorResponseAt: string | null;
+}
+export interface DoctorReviewForDoctor extends PublicDoctorReview { hidden: boolean }
 export interface ModerationReview {
   id: number;
   appointmentId: number;

@@ -12,6 +12,7 @@ import { AvailabilityPage } from './pages/availability.page';
 import { NotificationPreferencesPage } from './pages/notification-preferences.page';
 import { WaitlistPage } from './pages/waitlist.page';
 import { ReviewModerationPage } from './pages/review-moderation.page';
+import { DoctorReviewsPage } from './pages/doctor-reviews.page';
 
 export const routes: Routes = [
   { path: 'login', component: AuthPage },
@@ -19,6 +20,7 @@ export const routes: Routes = [
   { path: 'doctors', component: DoctorsPage, canActivate: [authGuard] },
   { path: 'appointments', component: AppointmentsPage, canActivate: [authGuard] },
   { path: 'availability', component: AvailabilityPage, canActivate: [authGuard, roleGuard('DOCTOR')] },
+  { path: 'doctor/reviews', component: DoctorReviewsPage, canActivate: [authGuard, roleGuard('DOCTOR')] },
   { path: 'profile', component: ProfilePage, canActivate: [authGuard, roleGuard('PATIENT')] },
   { path: 'invoices', component: InvoicesPage, canActivate: [authGuard, roleGuard('PATIENT', 'ADMIN')] },
   { path: 'notifications', component: NotificationsPage, canActivate: [authGuard] },

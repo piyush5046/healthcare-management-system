@@ -20,6 +20,10 @@ public class DoctorReview {
     private String comment;
     @Column(name = "hidden", nullable = false)
     private boolean hidden;
+    @Column(name = "doctor_response", length = 1000)
+    private String doctorResponse;
+    @Column(name = "doctor_response_at")
+    private Instant doctorResponseAt;
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -37,6 +41,12 @@ public class DoctorReview {
     public int getRating() { return rating; }
     public String getComment() { return comment; }
     public boolean isHidden() { return hidden; }
+    public String getDoctorResponse() { return doctorResponse; }
+    public Instant getDoctorResponseAt() { return doctorResponseAt; }
     public Instant getCreatedAt() { return createdAt; }
     public void setHidden(boolean hidden) { this.hidden = hidden; }
+    public void setDoctorResponse(String doctorResponse) {
+        this.doctorResponse = doctorResponse;
+        this.doctorResponseAt = doctorResponse == null ? null : Instant.now();
+    }
 }
