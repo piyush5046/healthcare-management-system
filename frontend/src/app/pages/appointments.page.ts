@@ -5,13 +5,14 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
+import { formatLocalSlot, localDate, localSlots, localTimeZone } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
 import { Appointment, AppointmentStatus, Doctor, Note, Prescription, RescheduleHistory, RescheduleRequest } from '../core/models';
 
 @Component({
   imports: [CommonModule, FormsModule],
   template: `
-    <div class="page-heading"><div><div class="eyebrow">YOUR VISITS</div><h1>Appointments</h1><p>Keep track of visits and their details.</p></div><span class="count-pill">{{ appointments().length }} appointments</span></div>
+    <div class="page-heading"><div><div class="eyebrow">YOUR VISITS</div><h1>Appointments</h1><p>Visit times use your device time zone: {{ localTimeZone() }}.</p></div><span class="count-pill">{{ appointments().length }} appointments</span></div>
     @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
     @if (success()) { <div class="notice success" role="status">{{ success() }}</div> }
     <div class="appointment-layout"><section class="card"><div class="card-header"><div><div class="eyebrow">SCHEDULE</div><h2>All appointments</h2></div><button class="button subtle" type="button" (click)="load()" [disabled]="loading()">Refresh</button></div>
@@ -19,7 +20,7 @@ import { Appointment, AppointmentStatus, Doctor, Note, Prescription, RescheduleH
       @for (appointment of appointments(); track appointment.id) {
         <div class="appointment-row" [class.selected]="selected()?.id === appointment.id">
           <div class="appointment-title"><div class="list-avatar">✚</div><div class="row-main"><strong>{{ doctorName(appointment.doctorId) }}</strong><small>Appointment #{{ appointment.id }} · Patient #{{ appointment.patientId }}</small></div><span class="badge" [class]="appointment.status.toLowerCase()">{{ appointment.status }}</span></div>
-          <div class="appointment-meta">{{ appointment.startsAt | date:'fullDate' }} · {{ appointment.startsAt | date:'shortTime' }}</div>
+          <div class="appointment-meta">{{ formatLocalSlot(appointment.startsAt) }}</div>
           <div class="actions">
             @if (auth.account()?.role !== 'ADMIN') { <button type="button" class="button subtle" (click)="open(appointment)" [disabled]="detailsLoading() || busy()">View details</button> }
             @if (auth.account()?.role === 'PATIENT' && appointment.status === 'SCHEDULED') { <button type="button" class="button secondary" (click)="startReschedule(appointment)" [disabled]="busy()">Reschedule</button> }
@@ -34,13 +35,13 @@ import { Appointment, AppointmentStatus, Doctor, Note, Prescription, RescheduleH
       <section class="card"><div class="card-header"><div><div class="eyebrow">APPOINTMENT #{{ appointment.id }}</div><h2>{{ appointment.status === 'CONFIRMED' ? 'Request a new time' : 'Reschedule visit' }}</h2></div><button class="button subtle" type="button" (click)="closeReschedule()" [disabled]="busy()">Close</button></div>
         <p class="muted">Choose another available slot with {{ doctorName(appointment.doctorId) }}. Your current appointment stays in place {{ appointment.status === 'CONFIRMED' ? 'unless the doctor accepts the request' : 'until the change succeeds' }}.</p>
         <form #rescheduleForm="ngForm" (ngSubmit)="reschedule()" class="form-stack">
-          <label>Date (UTC)<input name="rescheduleDate" type="date" required [(ngModel)]="rescheduleDate" (ngModelChange)="loadRescheduleSlots()" [disabled]="busy()"></label>
+          <label>Local date<input name="rescheduleDate" type="date" required [(ngModel)]="rescheduleDate" (ngModelChange)="loadRescheduleSlots()" [disabled]="busy()"></label>
           @if (slotsLoading()) { <div class="loading">Loading available slots…</div> } @else if (rescheduleDate) {
             @if (slotsLoaded() && slots().length === 0) { <p class="muted">No available slots for this date.</p> }
             @if (!slotsLoaded()) { <button class="button secondary" type="button" (click)="loadRescheduleSlots()">Retry loading slots</button> }
-            @if (slots().length) { <label>Available time (UTC)<select name="rescheduleStartsAt" required [(ngModel)]="rescheduleStartsAt" [disabled]="busy()"><option value="" disabled>Select a time</option>@for (slot of slots(); track slot) { <option [value]="slot">{{ slot | date:'EEE, MMM d, y, HH:mm':'UTC' }} UTC</option> }</select></label> }
+            @if (slots().length) { <label>Available local time<select name="rescheduleStartsAt" required [(ngModel)]="rescheduleStartsAt" [disabled]="busy()"><option value="" disabled>Select a time</option>@for (slot of slots(); track slot) { <option [value]="slot">{{ formatLocalSlot(slot) }}</option> }</select></label> }
           }
-          <small class="form-help">@if (appointment.status === 'CONFIRMED') { The proposed slot is not reserved. The doctor must accept it, and availability will be checked again. } @else { Availability may change before you submit. } The doctor will receive an in-app notification.</small>
+          <small class="form-help">Your device time zone: {{ localTimeZone() }}. Each time includes its UTC offset. @if (appointment.status === 'CONFIRMED') { The proposed slot is not reserved. The doctor must accept it, and availability will be checked again. } @else { Availability may change before you submit. } The doctor will receive an in-app notification.</small>
           <button class="button primary wide" type="submit" [disabled]="rescheduleForm.invalid || !rescheduleStartsAt || slotsLoading() || busy()">{{ busy() ? 'Submitting…' : appointment.status === 'CONFIRMED' ? 'Send rescheduling request' : 'Reschedule appointment' }}</button>
         </form>
       </section>
@@ -52,7 +53,7 @@ import { Appointment, AppointmentStatus, Doctor, Note, Prescription, RescheduleH
           <button class="button subtle" type="button" (click)="loadRequests(appointment.id)" [disabled]="busy()">Refresh requests</button>
           @if (requests().length === 0) { <p class="muted">No rescheduling requests.</p> }
           @for (request of requests(); track request.id) {
-            <div class="detail-item"><strong>{{ request.status }}</strong><p>Proposed: {{ request.proposedStartsAt | date:'medium' }}</p><small>Requested {{ request.requestedAt | date:'medium' }}@if (request.resolvedAt) { · Updated {{ request.resolvedAt | date:'medium' }} }</small>
+            <div class="detail-item"><strong>{{ request.status }}</strong><p>Proposed: {{ formatLocalSlot(request.proposedStartsAt) }}</p><small>Requested {{ request.requestedAt | date:'medium' }}@if (request.resolvedAt) { · Updated {{ request.resolvedAt | date:'medium' }} }</small>
               @if (request.status === 'CLOSED') { <p class="muted">Closed because the appointment was cancelled or completed.</p> }
               @if (request.status === 'PENDING') {
                 <p class="muted">This slot is not reserved.</p><div class="actions">
@@ -71,7 +72,7 @@ import { Appointment, AppointmentStatus, Doctor, Note, Prescription, RescheduleH
         @else {
           <button class="button subtle" type="button" (click)="loadHistory(appointment.id)">Refresh history</button>
           @if (history().length === 0) { <p class="muted">No rescheduling history recorded. Changes made before history was enabled are unavailable.</p> }
-          @else { @for (change of history(); track change.id) { <div class="detail-item"><p>From {{ change.previousStartsAt | date:'medium' }}<br>To {{ change.newStartsAt | date:'medium' }}</p><small>Changed by {{ change.actorRole | titlecase }} #{{ change.actorId }} · {{ change.changedAt | date:'medium' }}</small></div> } }
+          @else { @for (change of history(); track change.id) { <div class="detail-item"><p>From {{ formatLocalSlot(change.previousStartsAt) }}<br>To {{ formatLocalSlot(change.newStartsAt) }}</p><small>Changed by {{ change.actorRole | titlecase }} #{{ change.actorId }} · {{ change.changedAt | date:'medium' }}</small></div> } }
         }
       </div>
       @if (detailsLoading()) { <div class="loading">Loading visit details…</div> }
@@ -112,6 +113,8 @@ export class AppointmentsPage implements OnInit {
   protected readonly busy = signal(false);
   protected readonly error = signal('');
   protected readonly success = signal('');
+  protected readonly localTimeZone = localTimeZone;
+  protected readonly formatLocalSlot = formatLocalSlot;
   private slotRequest = 0;
   private detailsRequest = 0;
   private historyRequest = 0;
@@ -232,7 +235,7 @@ export class AppointmentsPage implements OnInit {
     this.error.set('');
     this.success.set('');
     this.rescheduling.set(appointment);
-    this.rescheduleDate = new Date().toISOString().slice(0, 10);
+    this.rescheduleDate = localDate(new Date());
     void this.loadRescheduleSlots();
   }
   protected closeReschedule(): void {
@@ -254,13 +257,13 @@ export class AppointmentsPage implements OnInit {
     if (!appointment || !date) { this.slotsLoading.set(false); return; }
     this.slotsLoading.set(true);
     try {
-      const slots = await firstValueFrom(this.api.get<string[]>(`/doctors/${appointment.doctorId}/slots?date=${encodeURIComponent(date)}`));
+      const slots = await firstValueFrom(localSlots(this.api, appointment.doctorId, date));
       if (request === this.slotRequest) {
         this.slots.set(slots);
         this.slotsLoaded.set(true);
       }
     } catch (error: unknown) {
-      if (request === this.slotRequest) this.error.set(errorMessage(error));
+      if (request === this.slotRequest) this.error.set(error instanceof RangeError ? 'Please choose a valid local date.' : errorMessage(error));
     } finally {
       if (request === this.slotRequest) this.slotsLoading.set(false);
     }

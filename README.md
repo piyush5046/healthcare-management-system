@@ -126,9 +126,10 @@ The appointment's patient and doctor can view recorded rescheduling history,
 including the old and new times, actor, and change time. History begins when
 this feature is enabled; earlier reschedules cannot be reconstructed. It does
 not include status changes or failed requests and is not a compliance audit.
-The booking and rescheduling forms show open slots in UTC; appointments elsewhere are shown in
-the browser's local timezone. There are no automatic timezone or daylight-saving
-adjustments.
+Booking and rescheduling use the browser's local date and time zone, with each
+slot's UTC offset shown to distinguish repeated daylight-saving times. The
+application sends and stores appointment instants in UTC. Doctor availability
+and time-off schedules remain in UTC.
 
 The access token is stored in memory only: refreshing the page signs you out.
 It expires after 15 minutes, and there is no refresh-token flow. Demo billing
