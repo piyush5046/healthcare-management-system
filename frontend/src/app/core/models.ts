@@ -1,5 +1,5 @@
 export type Role = 'PATIENT' | 'DOCTOR' | 'ADMIN';
-export type AppointmentStatus = 'SCHEDULED' | 'CONFIRMED' | 'COMPLETED' | 'CANCELLED';
+export type AppointmentStatus = 'SCHEDULED' | 'CONFIRMED' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
 
 export interface Account { id: number; email: string; role: Role }
 export interface Credentials { email: string; password: string }

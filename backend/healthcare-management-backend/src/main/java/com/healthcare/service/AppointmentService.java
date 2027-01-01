@@ -291,6 +291,9 @@ public class AppointmentService {
                 && (current == Appointment.Status.SCHEDULED || current == Appointment.Status.CONFIRMED);
         valid = valid || doctor && ((current == Appointment.Status.SCHEDULED && next == Appointment.Status.CONFIRMED)
                 || (current == Appointment.Status.CONFIRMED && next == Appointment.Status.COMPLETED));
+        valid = valid || doctor && next == Appointment.Status.NO_SHOW
+                && (current == Appointment.Status.SCHEDULED || current == Appointment.Status.CONFIRMED)
+                && !appointment.getStartsAt().isAfter(Instant.now());
         if (!valid) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Invalid status transition");
         }
@@ -298,7 +301,8 @@ public class AppointmentService {
         if (next == Appointment.Status.CANCELLED) {
             waitlist.notifySlotAvailable(appointment.getDoctor().getId(), appointment.getStartsAt());
         }
-        if (next == Appointment.Status.CANCELLED || next == Appointment.Status.COMPLETED) {
+        if (next == Appointment.Status.CANCELLED || next == Appointment.Status.COMPLETED
+                || next == Appointment.Status.NO_SHOW) {
             requests.findByAppointmentIdAndStatus(id, AppointmentRescheduleRequest.Status.PENDING).ifPresent(request -> {
                 request.resolve(AppointmentRescheduleRequest.Status.CLOSED);
                 audit.record(userId, "RESCHEDULE_REQUEST_CLOSED", "APPOINTMENT_RESCHEDULE_REQUEST", request.getId());

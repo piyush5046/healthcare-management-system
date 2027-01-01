@@ -22,7 +22,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AppointmentActivityService {
     private static final Set<String> APPOINTMENT_ACTIONS = Set.of(
-            "APPOINTMENT_BOOKED", "APPOINTMENT_CONFIRMED", "APPOINTMENT_CANCELLED", "APPOINTMENT_COMPLETED");
+            "APPOINTMENT_BOOKED", "APPOINTMENT_CONFIRMED", "APPOINTMENT_CANCELLED", "APPOINTMENT_COMPLETED",
+            "APPOINTMENT_NO_SHOW");
     private static final Set<String> REQUEST_ACTIONS = Set.of(
             "RESCHEDULE_REQUESTED", "RESCHEDULE_REQUEST_ACCEPTED", "RESCHEDULE_REQUEST_DECLINED",
             "RESCHEDULE_REQUEST_WITHDRAWN", "RESCHEDULE_REQUEST_CLOSED");

@@ -13,8 +13,8 @@ incorrect.
 - Authenticated account details and a patient-owned profile.
 - Admin-created doctor accounts and a doctor directory.
 - Patient booking, rescheduling and cancellation, confirmed-visit rescheduling
-  requests, rescheduling history, doctor confirmation and completion, and
-  appointment-scoped demo notes and prescriptions.
+  requests, rescheduling history, doctor confirmation, completion and no-show
+  tracking, and appointment-scoped demo notes and prescriptions.
 - Doctor-managed weekly availability in an IANA time zone, date-specific time off, and a
   patient-facing list of open 30-minute slots.
 - Time-off conflict review and in-app notices for affected patients.
@@ -130,9 +130,9 @@ doctor can accept or decline; acceptance checks availability again and moves
 the confirmed appointment atomically. If the slot is no longer available or
 has passed, acceptance fails and the request remains pending until it is
 declined or withdrawn. The visit remains unchanged until acceptance, and
-existing notes and prescriptions remain attached. Cancelling or completing the
-appointment automatically closes a pending request. Both participants receive
-in-app updates for the other participant's request actions.
+existing notes and prescriptions remain attached. Cancelling, completing, or
+marking the visit no-show automatically closes a pending request. Both
+participants receive in-app updates for the other participant's request actions.
 Appointment reminders are sent during the five minutes leading up to the 24-hour
 and 1-hour marks before the current appointment time. Each participant can
 choose in-app notifications, email, both, or neither for each reminder. In-app
@@ -277,9 +277,12 @@ API endpoints (base URL `http://localhost:8080/api`):
     Successful reschedules include the previous and new times. This is a
     workflow summary, not a complete audit log; earlier events not captured by
     existing event records cannot be reconstructed.
-- `PATCH /appointments/{id}/status`: body `{"status":"CONFIRMED"}`. A doctor
-  can confirm a scheduled appointment or complete a confirmed appointment;
-  either participant can cancel a scheduled or confirmed appointment.
+  - `PATCH /appointments/{id}/status`: body `{"status":"CONFIRMED"}`. A doctor
+    can confirm a scheduled appointment or complete a confirmed appointment;
+    either participant can cancel a scheduled or confirmed appointment. Only the
+    assigned doctor can mark a scheduled or confirmed appointment `NO_SHOW`, and
+    only once its scheduled start time has passed. A no-show is a terminal
+    workflow outcome and closes any pending reschedule request.
 - `POST /appointments/{id}/prescriptions`: the assigned doctor can add a
   synthetic prescription after confirmation; body
   `{"medication":"Demo medication","dosage":"Demo dosage","instructions":"Synthetic example"}`.
