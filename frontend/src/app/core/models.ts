@@ -53,6 +53,12 @@ export interface Notification {
   createdAt: string;
   readAt: string | null;
 }
+export interface NotificationPreferences {
+  inApp24Hours: boolean;
+  email24Hours: boolean;
+  inApp1Hour: boolean;
+  email1Hour: boolean;
+}
 export interface AuditEvent {
   id: number;
   actorId: number;

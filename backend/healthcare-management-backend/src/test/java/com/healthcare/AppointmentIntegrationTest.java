@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.verify;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -19,6 +20,9 @@ import com.healthcare.repository.NotificationRepository;
 import com.healthcare.repository.UserAccountRepository;
 import com.healthcare.service.AppointmentService;
 import com.healthcare.service.AppointmentReminderService;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSender;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -61,6 +65,7 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     @Autowired JdbcTemplate jdbc;
     @Autowired AppointmentService appointmentService;
     @Autowired AppointmentReminderService appointmentReminders;
+    @MockBean JavaMailSender mailSender;
 
     @BeforeEach
     void admin() {
@@ -248,6 +253,54 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         appointmentReminders.dispatchDueReminders(cancelledStartsAt.minusSeconds(24 * 60 * 60L));
         assertEquals(0, reminderCount(patientId, cancelledId, Notification.Type.APPOINTMENT_REMINDER_24_HOURS));
         assertEquals(0, reminderCount(doctorUserId, cancelledId, Notification.Type.APPOINTMENT_REMINDER_24_HOURS));
+    }
+
+    @Test
+    void notificationPreferencesControlReminderChannelsPerParticipant() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("preference-patient@example.com");
+        String patient = login("preference-patient@example.com", "patient-password-123");
+        long patientId = users.findByEmail("preference-patient@example.com").orElseThrow().getId();
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "preference-doctor@example.com", "password", "doctor-password-123",
+                "name", "Preference Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        long doctorUserId = users.findByEmail("preference-doctor@example.com").orElseThrow().getId();
+        String doctor = login("preference-doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctor);
+
+        mvc.perform(get("/notification-preferences").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.inApp24Hours").value(true))
+                .andExpect(jsonPath("$.email24Hours").value(false))
+                .andExpect(jsonPath("$.inApp1Hour").value(true))
+                .andExpect(jsonPath("$.email1Hour").value(false));
+        Map<String, Object> preferences = Map.of("inApp24Hours", false, "email24Hours", true,
+                "inApp1Hour", false, "email1Hour", false);
+        send(put("/notification-preferences"), patient, preferences).andExpect(status().isOk())
+                .andExpect(jsonPath("$.inApp24Hours").value(false))
+                .andExpect(jsonPath("$.email24Hours").value(true));
+        mvc.perform(get("/notification-preferences").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.inApp24Hours").value(false))
+                .andExpect(jsonPath("$.email24Hours").value(true))
+                .andExpect(jsonPath("$.inApp1Hour").value(false));
+        send(put("/notification-preferences"), patient, Map.of("inApp24Hours", true))
+                .andExpect(status().isBadRequest());
+
+        Instant startsAt = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 51) * 1800);
+        long appointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        appointmentReminders.dispatchDueReminders(startsAt.minusSeconds(24 * 60 * 60L));
+        assertEquals(0, reminderCount(patientId, appointmentId, Notification.Type.APPOINTMENT_REMINDER_24_HOURS));
+        assertEquals(1, reminderCount(doctorUserId, appointmentId, Notification.Type.APPOINTMENT_REMINDER_24_HOURS));
+        org.mockito.ArgumentCaptor<SimpleMailMessage> sentEmail =
+                org.mockito.ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender).send(sentEmail.capture());
+        assertEquals("preference-patient@example.com", sentEmail.getValue().getTo()[0]);
+
+        appointmentReminders.dispatchDueReminders(startsAt.minusSeconds(3600));
+        assertEquals(0, reminderCount(patientId, appointmentId, Notification.Type.APPOINTMENT_REMINDER_1_HOUR));
+        assertEquals(1, reminderCount(doctorUserId, appointmentId, Notification.Type.APPOINTMENT_REMINDER_1_HOUR));
     }
 
     @Test

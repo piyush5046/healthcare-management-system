@@ -18,8 +18,8 @@ incorrect.
 - Doctor-managed weekly availability in an IANA time zone, date-specific time off, and a
   patient-facing list of open 30-minute slots.
 - Time-off conflict review and in-app notices for affected patients.
-- Automated in-app appointment reminders for patients and doctors, 24 hours and
-  1 hour before a scheduled or confirmed visit.
+- Configurable in-app and email appointment reminders for patients and doctors,
+  24 hours and 1 hour before a scheduled or confirmed visit.
 - Admin-managed demo invoices, in-app notifications and selected audit events.
 - Role-specific frontend for patients, doctors, and administrators.
 
@@ -61,7 +61,7 @@ mvn spring-boot:run
 
 Flyway records baseline version 0, creates any missing demo tables and
 upgrades the legacy notification enum without deleting rows, then adds the
-appointment-reminder delivery table. Remove the
+appointment-reminder delivery table and reminder preference columns. Remove the
 environment variable after the upgrade. A nonempty database without Flyway
 history is otherwise rejected. Do not baseline an unrelated or modified
 schema: `CREATE TABLE IF NOT EXISTS` does not verify its existing constraints
@@ -131,11 +131,13 @@ declined or withdrawn. The visit remains unchanged until acceptance, and
 existing notes and prescriptions remain attached. Cancelling or completing the
 appointment automatically closes a pending request. Both participants receive
 in-app updates for the other participant's request actions.
-Appointment reminders are sent in-app to both participants within a five-minute
-delivery window around 24 hours and 1 hour before the current appointment time.
-Reminder delivery is recorded per appointment start time and lead time, so the
-worker is safe to retry and rescheduled visits use their new time. Cancelled or
-completed visits are not reminded.
+Appointment reminders are sent during the five minutes leading up to the 24-hour
+and 1-hour marks before the current appointment time. Each participant can
+choose in-app notifications, email, both, or neither for each reminder. In-app
+reminders are on by default; email is opt-in. Email uses the account email
+address and requires SMTP configuration. Reminder delivery is recorded per
+appointment start time and lead time, so rescheduled visits use their new time.
+Cancelled or completed visits are not reminded.
 
 The appointment's patient and doctor can view recorded rescheduling history,
 including the old and new times, actor, and change time. History begins when
@@ -268,9 +270,15 @@ API endpoints (base URL `http://localhost:8080/api`):
 - `GET /notifications`: returns the latest 100 in-app notifications for the
   current user. `PATCH /notifications/{id}/read` marks an owned notification
   as read. Appointment-related notifications use the appointment ID as
-  `resourceId`; invoice notifications use the invoice ID. There is no email or
-  SMS delivery. Appointment reminders are delivered to both participants five
-  minutes before the 24-hour and 1-hour marks, and link to the appointment.
+  `resourceId`; invoice notifications use the invoice ID. Other than opted-in
+  reminder emails, there is no email or SMS delivery. In-app reminder notices
+  link to the appointment.
+- `GET /notification-preferences`: returns the signed-in user's reminder
+  delivery settings. `PUT /notification-preferences` replaces all settings;
+  for example
+  `{"inApp24Hours":true,"email24Hours":false,"inApp1Hour":true,"email1Hour":true}`.
+  In-app reminders are enabled by default and email reminders are disabled by
+  default. Preferences apply independently to the 24-hour and 1-hour reminders.
   A time-off conflict notice identifies the affected appointment and indicates
   that it was not automatically cancelled. Rescheduling and request notices
   link to the appointment's details.

@@ -1,0 +1,5 @@
+ALTER TABLE user_accounts
+    ADD COLUMN reminder_in_app_24_hours BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN reminder_email_24_hours BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN reminder_in_app_1_hour BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN reminder_email_1_hour BOOLEAN NOT NULL DEFAULT FALSE;

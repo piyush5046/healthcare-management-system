@@ -3,8 +3,10 @@ package com.healthcare.service;
 import com.healthcare.entity.Appointment;
 import com.healthcare.entity.AppointmentReminder;
 import com.healthcare.entity.Notification;
+import com.healthcare.entity.UserAccount;
 import com.healthcare.repository.AppointmentReminderRepository;
 import com.healthcare.repository.AppointmentRepository;
+import com.healthcare.service.NotificationPreferenceService.Preferences;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -26,13 +28,19 @@ public class AppointmentReminderService {
     private final AppointmentRepository appointments;
     private final AppointmentReminderRepository reminders;
     private final NotificationService notifications;
+    private final ReminderEmailService emails;
+    private final NotificationPreferenceService preferences;
     private final TransactionTemplate transactions;
 
     public AppointmentReminderService(AppointmentRepository appointments, AppointmentReminderRepository reminders,
-                                      NotificationService notifications, PlatformTransactionManager transactionManager) {
+                                      NotificationService notifications, ReminderEmailService emails,
+                                      NotificationPreferenceService preferences,
+                                      PlatformTransactionManager transactionManager) {
         this.appointments = appointments;
         this.reminders = reminders;
         this.notifications = notifications;
+        this.emails = emails;
+        this.preferences = preferences;
         this.transactions = new TransactionTemplate(transactionManager);
     }
 
@@ -67,7 +75,17 @@ public class AppointmentReminderService {
             return;
         }
         reminders.save(new AppointmentReminder(appointment, expectedStartsAt, window.leadMinutes(), now));
-        notifications.send(appointment.getPatient().getId(), window.type(), appointmentId);
-        notifications.send(appointment.getDoctor().getUser().getId(), window.type(), appointmentId);
+        send(appointment.getPatient(), preferences.get(appointment.getPatient().getId()), appointmentId,
+                expectedStartsAt, window);
+        UserAccount doctor = appointment.getDoctor().getUser();
+        send(doctor, preferences.get(doctor.getId()), appointmentId, expectedStartsAt, window);
+    }
+
+    private void send(UserAccount recipient, Preferences preference, Long appointmentId,
+                      Instant startsAt, ReminderWindow window) {
+        boolean inApp = window.leadMinutes() == 1440 ? preference.inApp24Hours() : preference.inApp1Hour();
+        boolean email = window.leadMinutes() == 1440 ? preference.email24Hours() : preference.email1Hour();
+        if (inApp) notifications.send(recipient.getId(), window.type(), appointmentId);
+        if (email) emails.send(recipient, appointmentId, startsAt, window.leadMinutes());
     }
 }

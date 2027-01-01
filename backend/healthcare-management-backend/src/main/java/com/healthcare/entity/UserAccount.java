@@ -24,6 +24,18 @@ public class UserAccount {
     @Column(nullable = false, length = 20)
     private String role;
 
+    @Column(name = "reminder_in_app_24_hours", nullable = false)
+    private boolean reminderInApp24Hours = true;
+
+    @Column(name = "reminder_email_24_hours", nullable = false)
+    private boolean reminderEmail24Hours;
+
+    @Column(name = "reminder_in_app_1_hour", nullable = false)
+    private boolean reminderInApp1Hour = true;
+
+    @Column(name = "reminder_email_1_hour", nullable = false)
+    private boolean reminderEmail1Hour;
+
     protected UserAccount() {
     }
 
@@ -51,5 +63,18 @@ public class UserAccount {
 
     public String getRole() {
         return role;
+    }
+
+    public boolean isReminderInApp24Hours() { return reminderInApp24Hours; }
+    public boolean isReminderEmail24Hours() { return reminderEmail24Hours; }
+    public boolean isReminderInApp1Hour() { return reminderInApp1Hour; }
+    public boolean isReminderEmail1Hour() { return reminderEmail1Hour; }
+
+    public void setReminderPreferences(boolean inApp24Hours, boolean email24Hours,
+                                       boolean inApp1Hour, boolean email1Hour) {
+        this.reminderInApp24Hours = inApp24Hours;
+        this.reminderEmail24Hours = email24Hours;
+        this.reminderInApp1Hour = inApp1Hour;
+        this.reminderEmail1Hour = email1Hour;
     }
 }

@@ -32,7 +32,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
     @Test
     void upgradesLegacySchemaWithoutLosingData() {
         Assumptions.assumeTrue(System.getenv("HEALTHCARE_MYSQL_TEST_URL") != null);
-        assertEquals(5, flyway.info().applied().length);
+        assertEquals(6, flyway.info().applied().length);
 
         jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (1,'patient@example.test','demo','PATIENT')");
         jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (2,'doctor@example.test','demo','DOCTOR')");
@@ -64,6 +64,9 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
         jdbc.execute("DROP TABLE appointment_reschedule_requests");
         jdbc.execute("DROP TABLE appointment_reschedules");
         jdbc.execute("DROP TABLE appointment_reminders");
+        jdbc.execute("ALTER TABLE user_accounts DROP COLUMN reminder_in_app_24_hours, " +
+                "DROP COLUMN reminder_email_24_hours, DROP COLUMN reminder_in_app_1_hour, " +
+                "DROP COLUMN reminder_email_1_hour");
         jdbc.execute("ALTER TABLE appointments DROP INDEX idx_appointment_reminder_due");
         jdbc.execute("ALTER TABLE doctors DROP COLUMN timezone_id");
         jdbc.execute("ALTER TABLE notifications DROP CHECK chk_notification_type");
@@ -78,11 +81,13 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
 
         Flyway upgrade = Flyway.configure().dataSource(dataSource).baselineVersion("0")
                 .baselineOnMigrate(true).load();
-        assertEquals(5, upgrade.migrate().migrationsExecuted);
+        assertEquals(6, upgrade.migrate().migrationsExecuted);
         assertEquals(0, upgrade.migrate().migrationsExecuted);
         assertEquals("CONFIRMED", jdbc.queryForObject("SELECT status FROM appointments WHERE id=1", String.class));
         assertEquals("UTC", jdbc.queryForObject("SELECT timezone_id FROM doctors WHERE id=1", String.class));
         assertEquals("APPOINTMENT_BOOKED", jdbc.queryForObject("SELECT type FROM notifications WHERE id=1", String.class));
+        assertEquals(Boolean.TRUE, jdbc.queryForObject("SELECT reminder_in_app_24_hours FROM user_accounts WHERE id=1", Boolean.class));
+        assertEquals(Boolean.FALSE, jdbc.queryForObject("SELECT reminder_email_24_hours FROM user_accounts WHERE id=1", Boolean.class));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM appointment_reschedules", Integer.class));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM appointment_reschedule_requests", Integer.class));
         for (String type : List.of("APPOINTMENT_TIME_OFF_CONFLICT", "APPOINTMENT_RESCHEDULED",
