@@ -3,6 +3,7 @@ package com.healthcare.controller;
 import com.healthcare.entity.Doctor;
 import com.healthcare.entity.UserAccount;
 import com.healthcare.repository.DoctorRepository;
+import com.healthcare.repository.DoctorReviewRepository;
 import com.healthcare.service.AccountService;
 import com.healthcare.service.AuditService;
 import com.healthcare.service.AvailabilityService;
@@ -11,10 +12,12 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.util.Map;
 import java.util.List;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.DateTimeException;
+import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -28,21 +31,26 @@ public class DoctorController {
     private final AccountService accounts;
     private final AuditService audit;
     private final AvailabilityService availability;
+    private final DoctorReviewRepository reviews;
 
-    public DoctorController(DoctorRepository doctors, AccountService accounts, AuditService audit, AvailabilityService availability) {
+    public DoctorController(DoctorRepository doctors, AccountService accounts, AuditService audit,
+                            AvailabilityService availability, DoctorReviewRepository reviews) {
         this.doctors = doctors;
         this.accounts = accounts;
         this.audit = audit;
         this.availability = availability;
+        this.reviews = reviews;
     }
 
     public record CreateDoctor(@NotBlank @Email @Size(max = 254) String email,
                                @NotBlank @Size(min = 12, max = 72) String password,
                                @NotBlank @Size(max = 120) String name,
                                @NotBlank @Size(max = 120) String specialization) { }
-    public record DoctorResponse(Long id, String name, String specialization, String timezone) {
-        static DoctorResponse from(Doctor doctor) {
-            return new DoctorResponse(doctor.getId(), doctor.getName(), doctor.getSpecialization(), doctor.getTimezone());
+    public record DoctorResponse(Long id, String name, String specialization, String timezone,
+                                 double averageRating, long reviewCount) {
+        static DoctorResponse from(Doctor doctor, double averageRating, long reviewCount) {
+            return new DoctorResponse(doctor.getId(), doctor.getName(), doctor.getSpecialization(), doctor.getTimezone(),
+                    averageRating, reviewCount);
         }
     }
 
@@ -54,12 +62,18 @@ public class DoctorController {
         UserAccount user = accounts.create(request.email(), request.password(), UserAccount.Role.DOCTOR);
         Doctor doctor = doctors.save(new Doctor(user, request.name().trim(), request.specialization().trim()));
         audit.record((Long) auth.getPrincipal(), "DOCTOR_CREATED", "DOCTOR", doctor.getId());
-        return DoctorResponse.from(doctor);
+        return DoctorResponse.from(doctor, 0, 0);
     }
 
     @GetMapping
     public List<DoctorResponse> list() {
-        return doctors.findAll().stream().map(DoctorResponse::from).toList();
+        Map<Long, DoctorReviewRepository.DoctorRatingSummary> summaries = reviews.summarizeByDoctor().stream()
+                .collect(Collectors.toMap(DoctorReviewRepository.DoctorRatingSummary::getDoctorId, summary -> summary));
+        return doctors.findAll().stream().map(doctor -> {
+            DoctorReviewRepository.DoctorRatingSummary summary = summaries.get(doctor.getId());
+            return DoctorResponse.from(doctor, summary == null ? 0 : summary.getAverageRating(),
+                    summary == null ? 0 : summary.getReviewCount());
+        }).toList();
     }
 
     @GetMapping("/me/availability")

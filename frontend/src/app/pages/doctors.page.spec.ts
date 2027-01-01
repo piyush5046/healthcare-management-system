@@ -101,4 +101,16 @@ describe('available appointment slots', () => {
     expect(options).toContain('2090-01-02T11:00:00Z');
     expect(options).not.toContain('2090-01-02T10:00:00Z');
   });
+
+  it('shows review aggregates in the doctor directory', async () => {
+    api.get.mockImplementation((path: string) => path === '/doctors'
+      ? of([{ ...doctors[0], averageRating: 4.5, reviewCount: 2 }])
+      : of([]));
+    const fixture = TestBed.createComponent(DoctorsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('★ 4.5 · 2 reviews');
+  });
 });

@@ -293,6 +293,45 @@ describe('appointment rescheduling', () => {
     expect(root.textContent).toContain('No appointments match this calendar period and status filter.');
   });
 
+  it('lets a patient submit one review for a completed appointment', async () => {
+    const completed = { ...original, id: 31, status: 'COMPLETED' };
+    const savedReview = { id: 7, rating: 4, comment: 'Helpful doctor', createdAt: '2090-01-03T12:00:00Z' };
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([completed]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
+      if (path === '/appointments/31/review') return of(null);
+      return of([]);
+    });
+    api.post.mockReturnValue(of(savedReview));
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'View details')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.get).toHaveBeenCalledWith('/appointments/31/review');
+    expect(root.textContent).toContain('Your doctor review');
+    const rating = root.querySelector<HTMLSelectElement>('select[name="reviewRating"]')!;
+    rating.value = Array.from(rating.options).find(option => option.textContent?.trim() === '4 stars')!.value;
+    rating.dispatchEvent(new Event('change'));
+    const comment = root.querySelector<HTMLTextAreaElement>('textarea[name="reviewComment"]')!;
+    comment.value = 'Helpful doctor';
+    comment.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    const reviewForm = Array.from(root.querySelectorAll('form')).find(form => form.textContent?.includes('Submit review'))!;
+    reviewForm.dispatchEvent(new Event('submit'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.post).toHaveBeenCalledWith('/appointments/31/review', { rating: 4, comment: 'Helpful doctor' });
+    expect(root.textContent).toContain('4 / 5 stars');
+    expect(root.textContent).toContain('Helpful doctor');
+    expect(root.querySelector('select[name="reviewRating"]')).toBeNull();
+  });
+
   it('opens the linked appointment and displays its rescheduling history', async () => {
     TestBed.overrideProvider(ActivatedRoute, { useValue: { snapshot: { queryParamMap: convertToParamMap({ appointmentId: '1' }) } } });
     api.get.mockImplementation((path: string) => {

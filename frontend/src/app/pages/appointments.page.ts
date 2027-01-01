@@ -7,7 +7,7 @@ import { firstValueFrom, forkJoin } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { dateInTimezone, formatLocalSlot, localDate, localSlots, localTimeZone } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
-import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, Note, Prescription, RescheduleHistory, RescheduleRequest } from '../core/models';
+import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorReview, Note, Prescription, RescheduleHistory, RescheduleRequest } from '../core/models';
 
 @Component({
   imports: [CommonModule, FormsModule],
@@ -136,6 +136,14 @@ import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, Note, Pres
           <div class="detail-section"><h3>Add a prescription</h3><form #prescriptionForm="ngForm" (ngSubmit)="addPrescription(appointment)" class="form-stack"><label>Medication<input name="medication" required maxlength="200" [(ngModel)]="prescription.medication"></label><label>Dosage<input name="dosage" required maxlength="200" [(ngModel)]="prescription.dosage"></label><label>Instructions<textarea name="instructions" required maxlength="1000" rows="2" [(ngModel)]="prescription.instructions"></textarea></label><button class="button secondary" type="submit" [disabled]="prescriptionForm.invalid || busy()">Add prescription</button></form></div>
         }
       }
+      @if (auth.account()?.role === 'PATIENT' && appointment.status === 'COMPLETED') {
+        <div class="detail-section"><h3>Your doctor review</h3>
+          @if (reviewLoading()) { <div class="loading">Loading review…</div> }
+          @else if (reviewError()) { <p class="notice error" role="alert">{{ reviewError() }}</p><button class="button secondary" type="button" (click)="loadReview(appointment.id)">Retry loading review</button> }
+          @else if (review(); as savedReview) { <div class="detail-item review-summary"><strong>{{ savedReview.rating }} / 5 stars</strong>@if (savedReview.comment) { <p>{{ savedReview.comment }}</p> }<small>Submitted {{ savedReview.createdAt | date:'medium' }}</small></div> }
+          @else { <form #reviewForm="ngForm" (ngSubmit)="submitReview(appointment)" class="form-stack"><label>Rating<select name="reviewRating" required [(ngModel)]="reviewRating">@for (rating of [5, 4, 3, 2, 1]; track rating) { <option [ngValue]="rating">{{ rating }} star{{ rating === 1 ? '' : 's' }}</option> }</select></label><label>Comment (optional)<textarea name="reviewComment" maxlength="1000" rows="3" [(ngModel)]="reviewComment" placeholder="Share a brief note about your visit"></textarea></label><button class="button secondary" type="submit" [disabled]="reviewForm.invalid || reviewSubmitting()">{{ reviewSubmitting() ? 'Submitting…' : 'Submit review' }}</button></form> }
+        </div>
+      }
     </section> } @else if (auth.account()?.role !== 'ADMIN') { <section class="card details-placeholder"><span class="empty-icon">◫</span><h2>Visit details</h2><p>Select an appointment to view its rescheduling history, notes and prescriptions.</p></section> }
     </div>
   `,
@@ -168,6 +176,10 @@ export class AppointmentsPage implements OnInit {
   protected readonly requests = signal<RescheduleRequest[]>([]);
   protected readonly requestsLoading = signal(false);
   protected readonly requestsError = signal('');
+  protected readonly review = signal<DoctorReview | null>(null);
+  protected readonly reviewLoading = signal(false);
+  protected readonly reviewSubmitting = signal(false);
+  protected readonly reviewError = signal('');
   protected readonly loading = signal(true);
   protected readonly detailsLoading = signal(false);
   protected readonly detailsReady = signal(false);
@@ -181,10 +193,13 @@ export class AppointmentsPage implements OnInit {
   private historyRequest = 0;
   private activityRequest = 0;
   private requestsRequest = 0;
+  private reviewRequest = 0;
   protected rescheduleDate = '';
   protected rescheduleStartsAt = '';
   protected note = '';
   protected prescription = { medication: '', dosage: '', instructions: '' };
+  protected reviewRating = 5;
+  protected reviewComment = '';
 
   ngOnInit(): void { void this.initialize(); }
   private async initialize(): Promise<void> {
@@ -287,14 +302,21 @@ export class AppointmentsPage implements OnInit {
     this.historyRequest++;
     this.activityRequest++;
     this.requestsRequest++;
+    this.reviewRequest++;
     this.selected.set(null);
     this.detailsReady.set(false);
     this.detailsLoading.set(false);
     this.historyLoading.set(false);
     this.activityLoading.set(false);
     this.requestsLoading.set(false);
+    this.review.set(null);
+    this.reviewLoading.set(false);
+    this.reviewSubmitting.set(false);
+    this.reviewError.set('');
     this.note = '';
     this.prescription = { medication: '', dosage: '', instructions: '' };
+    this.reviewRating = 5;
+    this.reviewComment = '';
   }
   protected async load(): Promise<void> {
     this.loading.set(true);
@@ -322,6 +344,12 @@ export class AppointmentsPage implements OnInit {
   protected async open(appointment: Appointment): Promise<void> {
     this.closeReschedule();
     const request = ++this.detailsRequest;
+    this.reviewRequest++;
+    this.review.set(null);
+    this.reviewError.set('');
+    this.reviewLoading.set(false);
+    this.reviewRating = 5;
+    this.reviewComment = '';
     this.error.set('');
     this.selected.set(appointment);
     this.detailsReady.set(false);
@@ -331,6 +359,9 @@ export class AppointmentsPage implements OnInit {
     void this.loadHistory(appointment.id);
     void this.loadActivity(appointment.id);
     void this.loadRequests(appointment.id);
+    if (this.auth.account()?.role === 'PATIENT' && appointment.status === 'COMPLETED') {
+      void this.loadReview(appointment.id);
+    }
     try {
       const data = await firstValueFrom(forkJoin({
         notes: this.api.get<Note[]>(`/appointments/${appointment.id}/notes`),
@@ -345,6 +376,36 @@ export class AppointmentsPage implements OnInit {
       if (request === this.detailsRequest) this.error.set(errorMessage(error));
     } finally {
       if (request === this.detailsRequest) this.detailsLoading.set(false);
+    }
+  }
+  protected async loadReview(appointmentId: number): Promise<void> {
+    const request = ++this.reviewRequest;
+    this.review.set(null);
+    this.reviewError.set('');
+    this.reviewLoading.set(true);
+    try {
+      const review = await firstValueFrom(this.api.get<DoctorReview | null>(`/appointments/${appointmentId}/review`));
+      if (request === this.reviewRequest) this.review.set(review);
+    } catch (error: unknown) {
+      if (request === this.reviewRequest) this.reviewError.set(errorMessage(error));
+    } finally {
+      if (request === this.reviewRequest) this.reviewLoading.set(false);
+    }
+  }
+  protected async submitReview(appointment: Appointment): Promise<void> {
+    if (this.reviewSubmitting()) return;
+    this.reviewSubmitting.set(true);
+    this.reviewError.set('');
+    try {
+      const review = await firstValueFrom(this.api.post<DoctorReview>(`/appointments/${appointment.id}/review`, {
+        rating: this.reviewRating,
+        comment: this.reviewComment.trim() || null,
+      }));
+      if (this.selected()?.id === appointment.id) this.review.set(review);
+    } catch (error: unknown) {
+      if (this.selected()?.id === appointment.id) this.reviewError.set(errorMessage(error));
+    } finally {
+      this.reviewSubmitting.set(false);
     }
   }
   protected async loadHistory(appointmentId: number): Promise<void> {
