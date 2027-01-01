@@ -32,7 +32,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
     @Test
     void upgradesLegacySchemaWithoutLosingData() {
         Assumptions.assumeTrue(System.getenv("HEALTHCARE_MYSQL_TEST_URL") != null);
-        assertEquals(12, flyway.info().applied().length);
+        assertEquals(13, flyway.info().applied().length);
 
         jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (1,'patient@example.test','demo','PATIENT')");
         jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (2,'doctor@example.test','demo','DOCTOR')");
@@ -71,13 +71,14 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
         jdbc.execute("ALTER TABLE user_accounts DROP COLUMN reminder_in_app_24_hours, " +
                 "DROP COLUMN reminder_email_24_hours, DROP COLUMN reminder_in_app_1_hour, " +
                 "DROP COLUMN reminder_email_1_hour");
-        jdbc.update("DELETE FROM flyway_schema_history WHERE version IN ('5','6','7','8','9','10','11','12')");
+        jdbc.update("DELETE FROM flyway_schema_history WHERE version IN ('5','6','7','8','9','10','11','12','13')");
         jdbc.execute("DROP TABLE appointment_waitlist");
         jdbc.execute("DROP TABLE doctor_reviews");
+        jdbc.execute("DROP TABLE patient_medical_histories");
         jdbc.execute("ALTER TABLE appointments MODIFY COLUMN status " +
                 "ENUM('SCHEDULED','CONFIRMED','COMPLETED','CANCELLED') NOT NULL");
         assertNotificationRejected("APPOINTMENT_REMINDER_24_HOURS");
-        assertEquals(8, flyway.migrate().migrationsExecuted);
+        assertEquals(9, flyway.migrate().migrationsExecuted);
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables " +
                 "WHERE table_schema=DATABASE() AND table_name='doctor_reviews'", Integer.class));
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns " +
@@ -86,6 +87,8 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
                 "WHERE table_schema=DATABASE() AND table_name='doctor_reviews' AND column_name='doctor_response'", Integer.class));
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns " +
                 "WHERE table_schema=DATABASE() AND table_name='doctor_reviews' AND column_name='doctor_response_at'", Integer.class));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables " +
+                "WHERE table_schema=DATABASE() AND table_name='patient_medical_histories'", Integer.class));
         assertEquals("CONFIRMED", jdbc.queryForObject("SELECT status FROM appointments WHERE id=1", String.class));
         jdbc.update("UPDATE appointments SET status='NO_SHOW' WHERE id=1");
         assertEquals("NO_SHOW", jdbc.queryForObject("SELECT status FROM appointments WHERE id=1", String.class));
@@ -100,6 +103,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
         jdbc.execute("DROP TABLE appointment_reschedules");
         jdbc.execute("DROP TABLE appointment_reminders");
         jdbc.execute("DROP TABLE doctor_reviews");
+        jdbc.execute("DROP TABLE patient_medical_histories");
         jdbc.execute("ALTER TABLE user_accounts DROP COLUMN reminder_in_app_24_hours, " +
                 "DROP COLUMN reminder_email_24_hours, DROP COLUMN reminder_in_app_1_hour, " +
                 "DROP COLUMN reminder_email_1_hour");
@@ -119,7 +123,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
 
         Flyway upgrade = Flyway.configure().dataSource(dataSource).baselineVersion("0")
                 .baselineOnMigrate(true).load();
-        assertEquals(12, upgrade.migrate().migrationsExecuted);
+        assertEquals(13, upgrade.migrate().migrationsExecuted);
         assertEquals(0, upgrade.migrate().migrationsExecuted);
         assertEquals("CONFIRMED", jdbc.queryForObject("SELECT status FROM appointments WHERE id=1", String.class));
         jdbc.update("UPDATE appointments SET status='NO_SHOW' WHERE id=1");

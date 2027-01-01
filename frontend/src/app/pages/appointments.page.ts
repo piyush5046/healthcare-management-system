@@ -7,7 +7,7 @@ import { firstValueFrom, forkJoin } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { dateInTimezone, formatLocalSlot, localDate, localSlots, localTimeZone } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
-import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorReview, Note, Prescription, RescheduleHistory, RescheduleRequest } from '../core/models';
+import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorReview, Note, PatientMedicalHistory, Prescription, RescheduleHistory, RescheduleRequest } from '../core/models';
 
 @Component({
   imports: [CommonModule, FormsModule],
@@ -129,6 +129,17 @@ import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorRevi
       </div>
       @if (detailsLoading()) { <div class="loading">Loading visit details…</div> }
       @if (detailsReady()) {
+        @if (canViewMedicalHistory(appointment)) {
+          <div class="detail-section"><h3>Patient medical history</h3>
+            <p class="form-help">Patient-provided demo information; it may be incomplete. Use synthetic data only.</p>
+            @if (medicalHistoryLoading()) { <div class="loading">Loading medical history…</div> }
+            @else if (medicalHistoryError()) { <p class="notice error" role="alert">{{ medicalHistoryError() }}</p><button class="button secondary" type="button" (click)="loadMedicalHistory(appointment.id)">Retry loading medical history</button> }
+            @else if (medicalHistory(); as history) {
+              <div class="detail-item"><strong>Allergies</strong><p>{{ history.allergies || 'None listed' }}</p></div>
+              <div class="detail-item"><strong>Ongoing conditions</strong><p>{{ history.conditions || 'None listed' }}</p></div>
+            }
+          </div>
+        }
         <div class="detail-section"><h3>Notes</h3>@if (notes().length === 0) { <p class="muted">No notes yet.</p> } @for (note of notes(); track note.id) { <div class="detail-item"><p>{{ note.content }}</p><small>{{ note.createdAt | date:'medium' }}</small></div> }</div>
         <div class="detail-section"><h3>Prescriptions</h3>@if (prescriptions().length === 0) { <p class="muted">No prescriptions yet.</p> } @for (prescription of prescriptions(); track prescription.id) { <div class="detail-item"><strong>{{ prescription.medication }}</strong><p>{{ prescription.dosage }} · {{ prescription.instructions }}</p></div> }</div>
         @if (auth.account()?.role === 'DOCTOR' && (appointment.status === 'CONFIRMED' || appointment.status === 'COMPLETED')) {
@@ -167,6 +178,9 @@ export class AppointmentsPage implements OnInit {
   protected readonly slotsLoaded = signal(false);
   protected readonly notes = signal<Note[]>([]);
   protected readonly prescriptions = signal<Prescription[]>([]);
+  protected readonly medicalHistory = signal<PatientMedicalHistory | null>(null);
+  protected readonly medicalHistoryLoading = signal(false);
+  protected readonly medicalHistoryError = signal('');
   protected readonly history = signal<RescheduleHistory[]>([]);
   protected readonly activity = signal<AppointmentActivity[]>([]);
   protected readonly activityLoading = signal(false);
@@ -190,6 +204,7 @@ export class AppointmentsPage implements OnInit {
   protected readonly formatLocalSlot = formatLocalSlot;
   private slotRequest = 0;
   private detailsRequest = 0;
+  private medicalHistoryRequest = 0;
   private historyRequest = 0;
   private activityRequest = 0;
   private requestsRequest = 0;
@@ -303,6 +318,7 @@ export class AppointmentsPage implements OnInit {
     this.activityRequest++;
     this.requestsRequest++;
     this.reviewRequest++;
+    this.medicalHistoryRequest++;
     this.selected.set(null);
     this.detailsReady.set(false);
     this.detailsLoading.set(false);
@@ -313,6 +329,9 @@ export class AppointmentsPage implements OnInit {
     this.reviewLoading.set(false);
     this.reviewSubmitting.set(false);
     this.reviewError.set('');
+    this.medicalHistory.set(null);
+    this.medicalHistoryLoading.set(false);
+    this.medicalHistoryError.set('');
     this.note = '';
     this.prescription = { medication: '', dosage: '', instructions: '' };
     this.reviewRating = 5;
@@ -345,8 +364,12 @@ export class AppointmentsPage implements OnInit {
     this.closeReschedule();
     const request = ++this.detailsRequest;
     this.reviewRequest++;
+    this.medicalHistoryRequest++;
     this.review.set(null);
     this.reviewError.set('');
+    this.medicalHistory.set(null);
+    this.medicalHistoryLoading.set(false);
+    this.medicalHistoryError.set('');
     this.reviewLoading.set(false);
     this.reviewRating = 5;
     this.reviewComment = '';
@@ -359,6 +382,7 @@ export class AppointmentsPage implements OnInit {
     void this.loadHistory(appointment.id);
     void this.loadActivity(appointment.id);
     void this.loadRequests(appointment.id);
+    if (this.canViewMedicalHistory(appointment)) void this.loadMedicalHistory(appointment.id);
     if (this.auth.account()?.role === 'PATIENT' && appointment.status === 'COMPLETED') {
       void this.loadReview(appointment.id);
     }
@@ -376,6 +400,27 @@ export class AppointmentsPage implements OnInit {
       if (request === this.detailsRequest) this.error.set(errorMessage(error));
     } finally {
       if (request === this.detailsRequest) this.detailsLoading.set(false);
+    }
+  }
+  protected canViewMedicalHistory(appointment: Appointment): boolean {
+    return this.auth.account()?.role === 'DOCTOR'
+      && (appointment.status === 'SCHEDULED' || appointment.status === 'CONFIRMED')
+      && new Date(appointment.startsAt).getTime() > Date.now();
+  }
+  protected async loadMedicalHistory(appointmentId: number): Promise<void> {
+    const request = ++this.medicalHistoryRequest;
+    this.medicalHistory.set(null);
+    this.medicalHistoryError.set('');
+    this.medicalHistoryLoading.set(true);
+    try {
+      const history = await firstValueFrom(
+        this.api.get<PatientMedicalHistory>(`/appointments/${appointmentId}/medical-history`),
+      );
+      if (request === this.medicalHistoryRequest) this.medicalHistory.set(history);
+    } catch (error: unknown) {
+      if (request === this.medicalHistoryRequest) this.medicalHistoryError.set(errorMessage(error));
+    } finally {
+      if (request === this.medicalHistoryRequest) this.medicalHistoryLoading.set(false);
     }
   }
   protected async loadReview(appointmentId: number): Promise<void> {
