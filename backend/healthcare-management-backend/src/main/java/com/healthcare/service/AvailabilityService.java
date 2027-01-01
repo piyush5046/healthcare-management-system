@@ -174,7 +174,8 @@ public class AvailabilityService {
             affectedSlots.addAll(instantsAt(request.date(), minute, zone));
         }
         if (affectedSlots.isEmpty()) return List.of();
-        List<Appointment.Status> statuses = List.of(Appointment.Status.SCHEDULED, Appointment.Status.CONFIRMED);
+        List<Appointment.Status> statuses = List.of(
+                Appointment.Status.SCHEDULED, Appointment.Status.CONFIRMED, Appointment.Status.IN_PROGRESS);
         return lock ? appointments.findConflictsAtSlotsForUpdate(doctorId, affectedSlots, Instant.now(), statuses)
                 : appointments.findConflictsAtSlots(doctorId, affectedSlots, Instant.now(), statuses);
     }

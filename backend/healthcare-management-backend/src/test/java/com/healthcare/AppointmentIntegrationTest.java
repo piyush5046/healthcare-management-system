@@ -527,6 +527,87 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
+    void patientsCanCheckInAndDoctorsManageTheArrivalOrderedWaitingRoom() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("checkin-patient@example.com");
+        register("checkin-other@example.com");
+        String patient = login("checkin-patient@example.com", "patient-password-123");
+        String other = login("checkin-other@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "checkin-doctor@example.com", "password", "checkin-doctor-password-123",
+                "name", "Check-in Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("checkin-doctor@example.com", "checkin-doctor-password-123");
+        send(post("/doctors"), admin, Map.of(
+                "email", "checkin-other-doctor@example.com", "password", "checkin-other-doctor-password-123",
+                "name", "Other Check-in Doctor", "specialization", "General")).andExpect(status().isCreated());
+        String otherDoctor = login("checkin-other-doctor@example.com", "checkin-other-doctor-password-123");
+        allowAllWeek(doctor);
+
+        long startsAt = (Instant.now().getEpochSecond() / 1800 + 1) * 1800;
+        long appointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", Instant.ofEpochSecond(startsAt).toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        long earlyAppointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", Instant.ofEpochSecond(startsAt + 3600).toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        send(post("/appointments/" + appointmentId + "/reschedule-requests"), patient,
+                Map.of("startsAt", Instant.ofEpochSecond(startsAt + 7200).toString()))
+                .andExpect(status().isCreated());
+        Instant checkInStart = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 60 + 15) * 60);
+        jdbc.update("UPDATE appointments SET starts_at=? WHERE id=?", Timestamp.from(checkInStart), appointmentId);
+
+        send(post("/appointments/" + earlyAppointmentId + "/check-in"), patient, Map.of())
+                .andExpect(status().isConflict());
+        send(post("/appointments/" + appointmentId + "/check-in"), other, Map.of())
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/appointments/waiting-room").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isForbidden());
+        send(patch("/appointments/" + appointmentId + "/status"), patient, Map.of("status", "IN_PROGRESS"))
+                .andExpect(status().isConflict());
+
+        JsonNode checkedIn = body(send(post("/appointments/" + appointmentId + "/check-in"), patient, Map.of())
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.checkedInAt").isNotEmpty()));
+        String checkedInAt = checkedIn.get("checkedInAt").asText();
+        send(post("/appointments/" + appointmentId + "/check-in"), patient, Map.of())
+                .andExpect(status().isOk()).andExpect(jsonPath("$.checkedInAt").value(checkedInAt));
+        jdbc.update("UPDATE appointments SET starts_at=? WHERE id=?",
+                Timestamp.from(checkInStart.plusSeconds(300)), earlyAppointmentId);
+        send(post("/appointments/" + earlyAppointmentId + "/check-in"), patient, Map.of()).andExpect(status().isOk());
+        mvc.perform(get("/appointments/waiting-room").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].id").value(appointmentId))
+                .andExpect(jsonPath("$[0].checkedInAt").value(checkedInAt))
+                .andExpect(jsonPath("$[1].id").value(earlyAppointmentId));
+        mvc.perform(get("/appointments/waiting-room").header("Authorization", "Bearer " + otherDoctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+
+        jdbc.update("UPDATE appointments SET starts_at=? WHERE id=?",
+                Timestamp.from(Instant.now().minusSeconds(60)), appointmentId);
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "NO_SHOW"))
+                .andExpect(status().isConflict());
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "IN_PROGRESS"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("IN_PROGRESS"));
+        mvc.perform(get("/appointments/" + appointmentId + "/reschedule-requests")
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("CLOSED"));
+        mvc.perform(get("/appointments/waiting-room").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(earlyAppointmentId));
+        send(post("/appointments/" + appointmentId + "/notes"), doctor, Map.of("content", "Synthetic visit note"))
+                .andExpect(status().isCreated());
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "COMPLETED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
+        mvc.perform(get("/appointments/" + appointmentId + "/activity").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.action == 'APPOINTMENT_CHECKED_IN')]").isNotEmpty())
+                .andExpect(jsonPath("$[?(@.action == 'APPOINTMENT_IN_PROGRESS')]").isNotEmpty());
+    }
+
+    @Test
     void simultaneousBookingsCannotReserveTheSameSlot() throws Exception {
         String admin = login("admin@example.com", "admin-password-123");
         register("concurrent1@example.com");

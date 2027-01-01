@@ -1,5 +1,5 @@
 export type Role = 'PATIENT' | 'DOCTOR' | 'ADMIN';
-export type AppointmentStatus = 'SCHEDULED' | 'CONFIRMED' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
+export type AppointmentStatus = 'SCHEDULED' | 'CONFIRMED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
 
 export interface Account { id: number; email: string; role: Role }
 export interface Credentials { email: string; password: string }
@@ -32,7 +32,12 @@ export interface AvailabilityWindow { day: DayOfWeek; startMinute: number; endMi
 export interface AvailabilitySchedule { timezone: string; windows: AvailabilityWindow[] }
 export interface DoctorTimeOff { id: number; date: string; startMinute: number; endMinute: number }
 export interface TimeOffBlock { date: string; startMinute: number; endMinute: number }
-export interface TimeOffConflict { id: number; patientId: number; startsAt: string; status: 'SCHEDULED' | 'CONFIRMED' }
+export interface TimeOffConflict {
+  id: number;
+  patientId: number;
+  startsAt: string;
+  status: 'SCHEDULED' | 'CONFIRMED' | 'IN_PROGRESS';
+}
 export interface PatientProfile { id: number; name: string; phone: string | null }
 export interface PatientMedicalHistory { allergies: string | null; conditions: string | null }
 export interface PatientMedicalHistoryAccessGrant {
@@ -55,6 +60,7 @@ export interface Appointment {
   doctorId: number;
   startsAt: string;
   status: AppointmentStatus;
+  checkedInAt?: string | null;
 }
 export interface AppointmentWaitlistEntry {
   id: number;

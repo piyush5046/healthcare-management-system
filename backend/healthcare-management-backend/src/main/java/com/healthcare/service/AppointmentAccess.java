@@ -22,8 +22,10 @@ public class AppointmentAccess {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
         if (appointment.getStatus() != Appointment.Status.CONFIRMED
+                && appointment.getStatus() != Appointment.Status.IN_PROGRESS
                 && appointment.getStatus() != Appointment.Status.COMPLETED) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Appointment must be confirmed or completed");
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Appointment must be confirmed, in progress, or completed");
         }
         return appointment;
     }

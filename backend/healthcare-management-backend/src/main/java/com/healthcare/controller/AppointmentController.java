@@ -44,6 +44,18 @@ public class AppointmentController {
         return appointments.list(auth);
     }
 
+    @GetMapping("/waiting-room")
+    @PreAuthorize("hasRole('DOCTOR')")
+    public List<AppointmentResponse> waitingRoom(Authentication auth) {
+        return appointments.waitingRoom((Long) auth.getPrincipal());
+    }
+
+    @PostMapping("/{id}/check-in")
+    @PreAuthorize("hasRole('PATIENT')")
+    public AppointmentResponse checkIn(@PathVariable Long id, Authentication auth) {
+        return appointments.checkIn(id, (Long) auth.getPrincipal());
+    }
+
     @GetMapping("/{id}/activity")
     @PreAuthorize("hasAnyRole('PATIENT', 'DOCTOR')")
     public List<ActivityResponse> activity(@PathVariable Long id, Authentication auth) {
