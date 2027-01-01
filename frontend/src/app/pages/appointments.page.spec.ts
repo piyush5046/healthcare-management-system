@@ -233,6 +233,66 @@ describe('appointment rescheduling', () => {
     expect(root.textContent).toContain('3 of 3 appointments');
   });
 
+  it('shows doctor appointments in a timezone-aware week calendar with day navigation', async () => {
+    auth.account.mockReturnValue({ id: 3, role: 'DOCTOR' });
+    const records = [
+      { ...original, id: 21, startsAt: '2090-01-03T09:00:00Z', status: 'SCHEDULED' },
+      { ...original, id: 22, startsAt: '2090-01-05T14:00:00Z', status: 'NO_SHOW' },
+      { ...original, id: 23, startsAt: '2090-01-10T09:00:00Z', status: 'CONFIRMED' },
+    ];
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of(records);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'Asia/Kolkata' }]);
+      return of([]);
+    });
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Calendar')!.click();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Calendar times use your doctor time zone: Asia/Kolkata.');
+    expect(root.querySelectorAll('.calendar-day')).toHaveLength(7);
+    expect(root.textContent).toContain('Patient #2');
+    expect(root.textContent).toContain('No-show');
+    expect(root.querySelector('.calendar-event.no_show')).not.toBeNull();
+    expect(root.textContent).toContain('14:30 GMT+5:30');
+    expect(root.textContent).not.toContain('Patient #23');
+
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Day view')!.click();
+    fixture.detectChanges();
+    expect(root.querySelectorAll('.calendar-day')).toHaveLength(1);
+    const initialDay = fixture.componentInstance['calendarDates']()[0];
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Next')!.click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance['calendarDates']()[0]).not.toBe(initialDay);
+
+    Array.from(root.querySelectorAll<HTMLButtonElement>('.calendar-event'))
+      .find(button => button.getAttribute('aria-label')?.includes('patient 2'))!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Visit details');
+    expect(api.get).toHaveBeenCalledWith('/appointments/21/activity');
+  });
+
+  it('uses the doctor profile timezone when the calendar has no appointments', async () => {
+    auth.account.mockReturnValue({ id: 3, role: 'DOCTOR' });
+    api.get.mockImplementation((path: string) => path === '/doctors'
+      ? of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'Asia/Kolkata' }])
+      : of([]));
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Calendar')!.click();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Calendar times use your doctor time zone: Asia/Kolkata.');
+    expect(root.querySelectorAll('.calendar-day')).toHaveLength(7);
+    expect(root.textContent).toContain('No appointments match this calendar period and status filter.');
+  });
+
   it('opens the linked appointment and displays its rescheduling history', async () => {
     TestBed.overrideProvider(ActivatedRoute, { useValue: { snapshot: { queryParamMap: convertToParamMap({ appointmentId: '1' }) } } });
     api.get.mockImplementation((path: string) => {
