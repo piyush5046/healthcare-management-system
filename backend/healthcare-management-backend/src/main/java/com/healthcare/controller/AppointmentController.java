@@ -2,6 +2,8 @@ package com.healthcare.controller;
 
 import com.healthcare.entity.Appointment;
 import com.healthcare.entity.AppointmentRescheduleRequest;
+import com.healthcare.service.AppointmentActivityService;
+import com.healthcare.service.AppointmentActivityService.ActivityResponse;
 import com.healthcare.service.AppointmentService;
 import com.healthcare.service.AppointmentService.AppointmentResponse;
 import com.healthcare.service.AppointmentService.RescheduleHistoryResponse;
@@ -19,9 +21,11 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/appointments")
 public class AppointmentController {
     private final AppointmentService appointments;
+    private final AppointmentActivityService activity;
 
-    public AppointmentController(AppointmentService appointments) {
+    public AppointmentController(AppointmentService appointments, AppointmentActivityService activity) {
         this.appointments = appointments;
+        this.activity = activity;
     }
 
     public record BookRequest(@NotNull Long doctorId, @NotNull Instant startsAt) { }
@@ -38,6 +42,12 @@ public class AppointmentController {
     @GetMapping
     public List<AppointmentResponse> list(Authentication auth) {
         return appointments.list(auth);
+    }
+
+    @GetMapping("/{id}/activity")
+    @PreAuthorize("hasAnyRole('PATIENT', 'DOCTOR')")
+    public List<ActivityResponse> activity(@PathVariable Long id, Authentication auth) {
+        return activity.list(id, auth);
     }
 
     @PatchMapping("/{id}/reschedule")

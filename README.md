@@ -271,6 +271,12 @@ API endpoints (base URL `http://localhost:8080/api`):
   patient only; withdraws a pending request and notifies the doctor. Both
   decline and withdrawal leave the appointment unchanged. Pending requests are
   automatically marked `CLOSED` when the appointment is cancelled or completed.
+  - `GET /appointments/{id}/activity`: the appointment's patient and assigned
+    doctor only. Returns recorded booking, status, rescheduling and reschedule
+    request events in chronological order, with the actor, role and timestamp.
+    Successful reschedules include the previous and new times. This is a
+    workflow summary, not a complete audit log; earlier events not captured by
+    existing event records cannot be reconstructed.
 - `PATCH /appointments/{id}/status`: body `{"status":"CONFIRMED"}`. A doctor
   can confirm a scheduled appointment or complete a confirmed appointment;
   either participant can cancel a scheduled or confirmed appointment.

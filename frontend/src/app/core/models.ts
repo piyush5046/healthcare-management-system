@@ -37,6 +37,15 @@ export interface RescheduleHistory {
   newStartsAt: string;
   changedAt: string;
 }
+export interface AppointmentActivity {
+  id: string;
+  action: string;
+  actorId: number;
+  actorRole: Role;
+  createdAt: string;
+  previousStartsAt: string | null;
+  newStartsAt: string | null;
+}
 export interface RescheduleRequest {
   id: number;
   appointmentId: number;
