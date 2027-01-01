@@ -16,6 +16,7 @@ import com.healthcare.repository.AppointmentRescheduleRequestRepository;
 import com.healthcare.repository.DoctorRepository;
 import com.healthcare.repository.UserAccountRepository;
 import com.healthcare.service.AppointmentAccess;
+import com.healthcare.service.AppointmentEmailService;
 import com.healthcare.service.AppointmentService;
 import com.healthcare.service.AppointmentWaitlistService;
 import com.healthcare.service.AuditService;
@@ -42,7 +43,8 @@ class AppointmentStatusLockTest {
             when(transactions.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
             AppointmentService service = new AppointmentService(appointments, mock(AppointmentRescheduleRepository.class),
                     requests, mock(AppointmentAccess.class), doctors, mock(UserAccountRepository.class),
-                    mock(AuditService.class), mock(NotificationService.class), mock(AvailabilityService.class),
+                    mock(AuditService.class), mock(NotificationService.class), mock(AppointmentEmailService.class),
+                    mock(AvailabilityService.class),
                     waitlist, transactions);
 
             UserAccount patient = mock(UserAccount.class);

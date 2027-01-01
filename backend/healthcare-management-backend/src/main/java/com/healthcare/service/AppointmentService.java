@@ -33,6 +33,7 @@ public class AppointmentService {
     private final UserAccountRepository users;
     private final AuditService audit;
     private final NotificationService notifications;
+    private final AppointmentEmailService emails;
     private final AvailabilityService availability;
     private final AppointmentWaitlistService waitlist;
     private final TransactionTemplate transactions;
@@ -40,7 +41,8 @@ public class AppointmentService {
     public AppointmentService(AppointmentRepository appointments, AppointmentRescheduleRepository reschedules,
                               AppointmentRescheduleRequestRepository requests,
                               AppointmentAccess access, DoctorRepository doctors, UserAccountRepository users,
-                              AuditService audit, NotificationService notifications, AvailabilityService availability,
+                              AuditService audit, NotificationService notifications, AppointmentEmailService emails,
+                              AvailabilityService availability,
                               AppointmentWaitlistService waitlist,
                               PlatformTransactionManager transactionManager) {
         this.appointments = appointments;
@@ -51,6 +53,7 @@ public class AppointmentService {
         this.users = users;
         this.audit = audit;
         this.notifications = notifications;
+        this.emails = emails;
         this.availability = availability;
         this.waitlist = waitlist;
         this.transactions = new TransactionTemplate(transactionManager);
@@ -92,6 +95,8 @@ public class AppointmentService {
         Appointment appointment = appointments.save(new Appointment(patient, doctor, startsAt));
         audit.record(patientId, "APPOINTMENT_BOOKED", "APPOINTMENT", appointment.getId());
         notifications.send(doctor.getUser().getId(), Notification.Type.APPOINTMENT_BOOKED, appointment.getId());
+        emails.sendBookingConfirmation(patient, appointment.getId(), startsAt);
+        emails.sendBookingConfirmation(doctor.getUser(), appointment.getId(), startsAt);
         return AppointmentResponse.from(appointment);
     }
 
@@ -121,6 +126,7 @@ public class AppointmentService {
             waitlist.notifySlotAvailable(doctorId, previousStartsAt);
             audit.record(patientId, "APPOINTMENT_RESCHEDULED", "APPOINTMENT", id);
             notifications.send(doctor.getUser().getId(), Notification.Type.APPOINTMENT_RESCHEDULED, id);
+            emails.sendRescheduled(doctor.getUser(), id, startsAt);
             return AppointmentResponse.from(appointment);
         });
     }
@@ -161,6 +167,7 @@ public class AppointmentService {
             AppointmentRescheduleRequest request = requests.save(new AppointmentRescheduleRequest(appointment, startsAt));
             audit.record(patientId, "RESCHEDULE_REQUESTED", "APPOINTMENT_RESCHEDULE_REQUEST", request.getId());
             notifications.send(doctor.getUser().getId(), Notification.Type.RESCHEDULE_REQUESTED, id);
+            emails.sendRescheduleRequested(doctor.getUser(), id, startsAt);
             return RescheduleRequestResponse.from(request);
         });
     }
@@ -195,6 +202,7 @@ public class AppointmentService {
             audit.record(doctorUserId, "APPOINTMENT_RESCHEDULED", "APPOINTMENT", id);
             audit.record(doctorUserId, "RESCHEDULE_REQUEST_ACCEPTED", "APPOINTMENT_RESCHEDULE_REQUEST", requestId);
             notifications.send(appointment.getPatient().getId(), Notification.Type.RESCHEDULE_REQUEST_ACCEPTED, id);
+            emails.sendRescheduled(appointment.getPatient(), id, startsAt);
             return RescheduleRequestResponse.from(request);
         });
     }
@@ -217,6 +225,8 @@ public class AppointmentService {
         Long recipient = withdrawing ? appointment.getDoctor().getUser().getId() : appointment.getPatient().getId();
         notifications.send(recipient, withdrawing ? Notification.Type.RESCHEDULE_REQUEST_WITHDRAWN
                 : Notification.Type.RESCHEDULE_REQUEST_DECLINED, id);
+        UserAccount recipientAccount = withdrawing ? appointment.getDoctor().getUser() : appointment.getPatient();
+        emails.sendRescheduleRequestResolved(recipientAccount, id, resolution);
         return RescheduleRequestResponse.from(request);
     }
 
@@ -311,6 +321,8 @@ public class AppointmentService {
         audit.record(userId, "APPOINTMENT_" + next.name(), "APPOINTMENT", id);
         Long recipient = patient ? appointment.getDoctor().getUser().getId() : appointment.getPatient().getId();
         notifications.send(recipient, Notification.Type.APPOINTMENT_STATUS_CHANGED, id);
+        UserAccount recipientAccount = patient ? appointment.getDoctor().getUser() : appointment.getPatient();
+        emails.sendStatusChanged(recipientAccount, id, appointment.getStartsAt(), next);
         return AppointmentResponse.from(appointment);
     }
 
