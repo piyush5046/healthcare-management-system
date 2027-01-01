@@ -5,6 +5,7 @@ import com.healthcare.entity.DoctorReview;
 import com.healthcare.repository.AppointmentRepository;
 import com.healthcare.repository.DoctorReviewRepository;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -28,6 +29,31 @@ public class DoctorReviewService {
         static ReviewResponse from(DoctorReview review) {
             return new ReviewResponse(review.getId(), review.getRating(), review.getComment(), review.getCreatedAt());
         }
+    }
+    public record ModerationResponse(Long id, Long appointmentId, String doctorName, int rating,
+                                     String comment, Instant createdAt, boolean hidden) {
+        static ModerationResponse from(DoctorReview review) {
+            return new ModerationResponse(review.getId(), review.getAppointment().getId(),
+                    review.getAppointment().getDoctor().getName(), review.getRating(), review.getComment(),
+                    review.getCreatedAt(), review.isHidden());
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public List<ModerationResponse> listForModeration() {
+        return reviews.findTop100ByOrderByCreatedAtDesc().stream().map(ModerationResponse::from).toList();
+    }
+
+    @Transactional
+    public ModerationResponse setHidden(Long reviewId, boolean hidden, Authentication auth) {
+        DoctorReview review = reviews.findByIdForUpdate(reviewId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        if (review.isHidden() != hidden) {
+            review.setHidden(hidden);
+            audit.record((Long) auth.getPrincipal(),
+                    hidden ? "DOCTOR_REVIEW_HIDDEN" : "DOCTOR_REVIEW_RESTORED", "DOCTOR_REVIEW", reviewId);
+        }
+        return ModerationResponse.from(review);
     }
 
     @Transactional(readOnly = true)

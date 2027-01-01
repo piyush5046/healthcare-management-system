@@ -18,6 +18,8 @@ public class DoctorReview {
     private int rating;
     @Column(length = 1000)
     private String comment;
+    @Column(name = "hidden", nullable = false)
+    private boolean hidden;
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -34,5 +36,7 @@ public class DoctorReview {
     public Appointment getAppointment() { return appointment; }
     public int getRating() { return rating; }
     public String getComment() { return comment; }
+    public boolean isHidden() { return hidden; }
     public Instant getCreatedAt() { return createdAt; }
+    public void setHidden(boolean hidden) { this.hidden = hidden; }
 }
