@@ -1,27 +1,55 @@
 import { CommonModule } from '@angular/common';
 import { Component, inject, OnInit, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom, forkJoin } from 'rxjs';
+import { localDate } from '../core/appointment-slots';
 import { ApiService, errorMessage } from '../core/api.service';
 import { AuthService } from '../core/auth.service';
 import { Appointment, Doctor, Notification } from '../core/models';
 
 @Component({
-  imports: [CommonModule, RouterLink],
+  imports: [CommonModule, FormsModule, RouterLink],
   template: `
-    <div class="page-heading"><div><div class="eyebrow">YOUR WORKSPACE</div><h1>Good to see you.</h1><p>Here’s what’s happening in your care workspace.</p></div><a class="button secondary" routerLink="/appointments">View appointments <span>→</span></a></div>
+    <div class="page-heading"><div><div class="eyebrow">{{ auth.account()?.role === 'ADMIN' ? 'ADMINISTRATION' : 'YOUR WORKSPACE' }}</div><h1>{{ auth.account()?.role === 'ADMIN' ? 'Operations overview' : 'Good to see you.' }}</h1><p>{{ auth.account()?.role === 'ADMIN' ? 'Appointment outcomes and doctor workload across your care workspace.' : 'Here’s what’s happening in your care workspace.' }}</p></div><a class="button secondary" routerLink="/appointments">{{ auth.account()?.role === 'ADMIN' ? 'Manage appointments' : 'View appointments' }} <span>→</span></a></div>
     @if (error()) { <div class="notice error" role="alert">{{ error() }} <button class="link-button" (click)="load()">Try again</button></div> }
     @if (loading()) { <div class="loading">Loading your overview…</div> } @else {
-      <div class="stat-grid">
-        <article class="stat-card"><div class="stat-top"><span>APPOINTMENTS</span><span class="stat-icon mint">▦</span></div><strong>{{ appointments().length }}</strong><small>In your workspace</small></article>
-        <article class="stat-card"><div class="stat-top"><span>DOCTORS</span><span class="stat-icon blue">✚</span></div><strong>{{ doctors().length }}</strong><small>Available in the directory</small></article>
-        <article class="stat-card"><div class="stat-top"><span>NOTIFICATIONS</span><span class="stat-icon peach">◇</span></div><strong>{{ unread() }}</strong><small>Unread updates</small></article>
-      </div>
-      <div class="overview-grid"><section class="card"><div class="card-header"><div><div class="eyebrow">AT A GLANCE</div><h2>Recent appointments</h2></div><a class="text-link" routerLink="/appointments">View all →</a></div>
-        @if (appointments().length === 0) { <div class="empty"><span class="empty-icon">▦</span><strong>No appointments yet</strong><p>Your appointments will appear here once they’re scheduled.</p>@if (auth.account()?.role === 'PATIENT') { <a class="text-link" routerLink="/doctors">Explore doctors →</a> }</div> }
-        @for (appointment of appointments().slice(0, 5); track appointment.id) { <div class="list-row"><div class="list-avatar">✚</div><div class="row-main"><strong>Appointment #{{ appointment.id }}</strong><small>Doctor #{{ appointment.doctorId }} · {{ appointment.startsAt | date:'medium' }}</small></div><span class="badge" [class]="appointment.status.toLowerCase()">{{ appointment.status }}</span></div> }
-      </section>
-      <section class="card guide-card"><div class="eyebrow">GETTING STARTED</div><h2>Everything in one place.</h2><p>Choose an area to explore the demo and see how your workspace comes together.</p><div class="guide-links"><a routerLink="/doctors"><span>01</span><div><strong>Meet the doctors</strong><small>Browse the directory</small></div><b>→</b></a><a routerLink="/appointments"><span>02</span><div><strong>Manage appointments</strong><small>Keep track of your visits</small></div><b>→</b></a><a routerLink="/notifications"><span>03</span><div><strong>Stay up to date</strong><small>Check your notifications</small></div><b>→</b></a></div></section></div>
+      @if (auth.account()?.role === 'ADMIN') {
+        <section class="card admin-report">
+          <div class="admin-report-heading"><div><div class="eyebrow">REPORTING PERIOD</div><h2>Appointment outcomes</h2></div><button class="button subtle" type="button" (click)="clearDateRange()" [disabled]="!fromDate && !throughDate">Clear dates</button></div>
+          <div class="admin-date-filters">
+            <label>From date<input name="adminFromDate" type="date" [(ngModel)]="fromDate"></label>
+            <label>Through date<input name="adminThroughDate" type="date" [(ngModel)]="throughDate"></label>
+            <span class="muted">{{ fromDate || throughDate ? 'Metrics reflect the selected dates.' : 'Metrics include all appointment dates.' }}</span>
+          </div>
+          @if (invalidDateRange()) { <p class="notice error" role="alert">The start date must be on or before the end date.</p> }
+        </section>
+        <div class="stat-grid admin-stat-grid">
+          <article class="stat-card"><div class="stat-top"><span>APPOINTMENTS</span><span class="stat-icon mint">▦</span></div><strong>{{ metrics().total }}</strong><small>In the selected period</small></article>
+          <article class="stat-card"><div class="stat-top"><span>COMPLETED</span><span class="stat-icon mint">✓</span></div><strong>{{ metrics().completed }}</strong><small>Visits completed</small></article>
+          <article class="stat-card"><div class="stat-top"><span>CANCELLED</span><span class="stat-icon peach">×</span></div><strong>{{ metrics().cancelled }}</strong><small>Visits cancelled</small></article>
+          <article class="stat-card"><div class="stat-top"><span>NO-SHOWS</span><span class="stat-icon blue">!</span></div><strong>{{ metrics().noShows }}</strong><small>Missed appointments</small></article>
+        </div>
+        <div class="two-column admin-dashboard-grid">
+          <section class="card"><div class="card-header"><div><div class="eyebrow">BY DOCTOR</div><h2>Appointment workload</h2></div><span class="count-pill">{{ workload().length }} doctors</span></div>
+            @if (workload().length === 0) { <div class="empty"><strong>No doctors found</strong><p>Add a doctor to see workload here.</p><a class="text-link" routerLink="/doctors">Manage doctors →</a></div> }
+            @else if (metrics().total === 0) { <div class="empty"><strong>No appointments in this period</strong><p>Choose a wider date range to see doctor workload.</p></div> }
+            @else { @for (item of workload(); track item.id) { <div class="workload-row"><div class="workload-label"><strong>{{ item.name }}</strong><span>{{ item.count }} {{ item.count === 1 ? 'appointment' : 'appointments' }}</span></div><div class="workload-track" role="meter" [attr.aria-label]="item.name + ' appointment workload'" [attr.aria-valuenow]="item.count" [attr.aria-valuemin]="0" [attr.aria-valuemax]="maxWorkload()"><span [style.width.%]="workloadBarWidth(item.count)"></span></div></div> } }
+          </section>
+          <section class="card guide-card"><div class="eyebrow">ADMIN TOOLS</div><h2>Workspace management</h2><p>Open an area to manage the service or review recorded activity.</p><div class="guide-links"><a routerLink="/appointments"><span>01</span><div><strong>Appointments</strong><small>Review the full schedule</small></div><b>→</b></a><a routerLink="/doctors"><span>02</span><div><strong>Doctors</strong><small>Manage the directory</small></div><b>→</b></a><a routerLink="/audit"><span>03</span><div><strong>Audit events</strong><small>Review recorded actions</small></div><b>→</b></a></div></section>
+        </div>
+      } @else {
+        <div class="stat-grid">
+          <article class="stat-card"><div class="stat-top"><span>APPOINTMENTS</span><span class="stat-icon mint">▦</span></div><strong>{{ appointments().length }}</strong><small>In your workspace</small></article>
+          <article class="stat-card"><div class="stat-top"><span>DOCTORS</span><span class="stat-icon blue">✚</span></div><strong>{{ doctors().length }}</strong><small>Available in the directory</small></article>
+          <article class="stat-card"><div class="stat-top"><span>NOTIFICATIONS</span><span class="stat-icon peach">◇</span></div><strong>{{ unread() }}</strong><small>Unread updates</small></article>
+        </div>
+        <div class="overview-grid"><section class="card"><div class="card-header"><div><div class="eyebrow">AT A GLANCE</div><h2>Recent appointments</h2></div><a class="text-link" routerLink="/appointments">View all →</a></div>
+          @if (appointments().length === 0) { <div class="empty"><span class="empty-icon">▦</span><strong>No appointments yet</strong><p>Your appointments will appear here once they’re scheduled.</p>@if (auth.account()?.role === 'PATIENT') { <a class="text-link" routerLink="/doctors">Explore doctors →</a> }</div> }
+          @for (appointment of appointments().slice(0, 5); track appointment.id) { <div class="list-row"><div class="list-avatar">✚</div><div class="row-main"><strong>Appointment #{{ appointment.id }}</strong><small>Doctor #{{ appointment.doctorId }} · {{ appointment.startsAt | date:'medium' }}</small></div><span class="badge" [class]="appointment.status.toLowerCase()">{{ appointment.status }}</span></div> }
+        </section>
+        <section class="card guide-card"><div class="eyebrow">GETTING STARTED</div><h2>Everything in one place.</h2><p>Choose an area to explore the demo and see how your workspace comes together.</p><div class="guide-links"><a routerLink="/doctors"><span>01</span><div><strong>Meet the doctors</strong><small>Browse the directory</small></div><b>→</b></a><a routerLink="/appointments"><span>02</span><div><strong>Manage appointments</strong><small>Keep track of your visits</small></div><b>→</b></a><a routerLink="/notifications"><span>03</span><div><strong>Stay up to date</strong><small>Check your notifications</small></div><b>→</b></a></div></section></div>
+      }
     }
   `,
 })
@@ -33,8 +61,44 @@ export class OverviewPage implements OnInit {
   protected readonly unread = signal(0);
   protected readonly loading = signal(true);
   protected readonly error = signal('');
+  protected fromDate = '';
+  protected throughDate = '';
 
   ngOnInit(): void { void this.load(); }
+  protected filteredAppointments(): Appointment[] {
+    if (this.invalidDateRange()) return [];
+    return this.appointments().filter(appointment => {
+      const date = localDate(new Date(appointment.startsAt));
+      return (!this.fromDate || date >= this.fromDate) && (!this.throughDate || date <= this.throughDate);
+    });
+  }
+  protected metrics(): { total: number; completed: number; cancelled: number; noShows: number } {
+    const appointments = this.filteredAppointments();
+    return {
+      total: appointments.length,
+      completed: appointments.filter(appointment => appointment.status === 'COMPLETED').length,
+      cancelled: appointments.filter(appointment => appointment.status === 'CANCELLED').length,
+      noShows: appointments.filter(appointment => appointment.status === 'NO_SHOW').length,
+    };
+  }
+  protected workload(): Array<{ id: number; name: string; count: number }> {
+    const counts = new Map<number, number>();
+    for (const appointment of this.filteredAppointments()) {
+      counts.set(appointment.doctorId, (counts.get(appointment.doctorId) ?? 0) + 1);
+    }
+    return this.doctors().map(doctor => ({
+      id: doctor.id,
+      name: doctor.name,
+      count: counts.get(doctor.id) ?? 0,
+    })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }
+  protected maxWorkload(): number { return Math.max(...this.workload().map(item => item.count), 1); }
+  protected workloadBarWidth(count: number): number { return count === 0 ? 0 : Math.round(count / this.maxWorkload() * 100); }
+  protected invalidDateRange(): boolean { return Boolean(this.fromDate && this.throughDate && this.fromDate > this.throughDate); }
+  protected clearDateRange(): void {
+    this.fromDate = '';
+    this.throughDate = '';
+  }
   protected async load(): Promise<void> {
     this.loading.set(true);
     this.error.set('');
