@@ -53,9 +53,12 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
         jdbc.update("DELETE FROM notifications WHERE id <> 1");
         jdbc.execute("ALTER TABLE notifications DROP CHECK chk_notification_type, " +
                 "ADD CONSTRAINT chk_notification_type CHECK (type IN ('APPOINTMENT_BOOKED'))");
-        jdbc.update("DELETE FROM flyway_schema_history WHERE version='5'");
+        jdbc.execute("ALTER TABLE user_accounts DROP COLUMN reminder_in_app_24_hours, " +
+                "DROP COLUMN reminder_email_24_hours, DROP COLUMN reminder_in_app_1_hour, " +
+                "DROP COLUMN reminder_email_1_hour");
+        jdbc.update("DELETE FROM flyway_schema_history WHERE version IN ('5','6')");
         assertNotificationRejected("APPOINTMENT_REMINDER_24_HOURS");
-        assertEquals(1, flyway.migrate().migrationsExecuted);
+        assertEquals(2, flyway.migrate().migrationsExecuted);
         for (String type : types) {
             jdbc.update("INSERT INTO notifications (user_id,type,resource_id,created_at) VALUES (1,?,1,NOW())", type);
         }
