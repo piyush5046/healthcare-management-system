@@ -12,12 +12,29 @@ import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, Note, Pres
 @Component({
   imports: [CommonModule, FormsModule],
   template: `
-    <div class="page-heading"><div><div class="eyebrow">YOUR VISITS</div><h1>Appointments</h1><p>Visit times use your device time zone: {{ localTimeZone() }}.</p></div><span class="count-pill">{{ appointments().length }} appointments</span></div>
+    <div class="page-heading"><div><div class="eyebrow">YOUR VISITS</div><h1>Appointments</h1><p>Visit times use your device time zone: {{ localTimeZone() }}.</p></div><span class="count-pill">{{ visibleAppointments().length }} of {{ appointments().length }} appointments</span></div>
     @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
     @if (success()) { <div class="notice success" role="status">{{ success() }}</div> }
     <div class="appointment-layout"><section class="card"><div class="card-header"><div><div class="eyebrow">SCHEDULE</div><h2>All appointments</h2></div><button class="button subtle" type="button" (click)="load()" [disabled]="loading()">Refresh</button></div>
+      <div class="form-grid">
+        <label>Status
+          <select name="appointmentStatusFilter" [(ngModel)]="statusFilter">
+            <option value="">All statuses</option>
+            <option value="SCHEDULED">Scheduled</option>
+            <option value="CONFIRMED">Confirmed</option>
+            <option value="COMPLETED">Completed</option>
+            <option value="CANCELLED">Cancelled</option>
+            <option value="NO_SHOW">No-show</option>
+          </select>
+        </label>
+        <label>From date ({{ localTimeZone() }})<input name="appointmentFromDate" type="date" [(ngModel)]="fromDate"></label>
+        <label>Through date ({{ localTimeZone() }})<input name="appointmentThroughDate" type="date" [(ngModel)]="throughDate"></label>
+        <div class="actions"><button class="button subtle" type="button" (click)="clearFilters()" [disabled]="!hasFilters()">Clear filters</button></div>
+      </div>
+      @if (invalidDateRange()) { <p class="notice error" role="alert">The start date must be on or before the end date.</p> }
       @if (loading()) { <div class="loading">Loading appointments…</div> } @else if (appointments().length === 0) { <div class="empty"><span class="empty-icon">▦</span><strong>No appointments yet</strong><p>Appointments will appear here when they’re booked.</p></div> }
-      @for (appointment of appointments(); track appointment.id) {
+      @else if (visibleAppointments().length === 0) { <div class="empty"><strong>No matching appointments</strong><p>Try changing or clearing the status and date filters.</p></div> }
+      @for (appointment of visibleAppointments(); track appointment.id) {
         <div class="appointment-row" [class.selected]="selected()?.id === appointment.id">
           <div class="appointment-title"><div class="list-avatar">✚</div><div class="row-main"><strong>{{ doctorName(appointment.doctorId) }}</strong><small>Appointment #{{ appointment.id }} · Patient #{{ appointment.patientId }}</small></div><span class="badge" [class]="appointment.status.toLowerCase()">{{ appointment.status }}</span></div>
           <div class="appointment-meta">{{ formatLocalSlot(appointment.startsAt) }}</div>
@@ -109,6 +126,9 @@ export class AppointmentsPage implements OnInit {
   private readonly api = inject(ApiService);
   private readonly route = inject(ActivatedRoute);
   protected readonly appointments = signal<Appointment[]>([]);
+  protected statusFilter: AppointmentStatus | '' = '';
+  protected fromDate = '';
+  protected throughDate = '';
   protected readonly doctors = signal<Doctor[]>([]);
   protected readonly selected = signal<Appointment | null>(null);
   protected readonly rescheduling = signal<Appointment | null>(null);
@@ -159,6 +179,26 @@ export class AppointmentsPage implements OnInit {
     await this.open(appointment);
   }
   protected doctorName(id: number): string { return this.doctors().find(d => d.id === id)?.name ?? `Doctor #${id}`; }
+  protected visibleAppointments(): Appointment[] {
+    if (this.invalidDateRange()) return [];
+    return this.appointments().filter(appointment => {
+      const date = localDate(new Date(appointment.startsAt));
+      return (!this.statusFilter || appointment.status === this.statusFilter)
+        && (!this.fromDate || date >= this.fromDate)
+        && (!this.throughDate || date <= this.throughDate);
+    });
+  }
+  protected invalidDateRange(): boolean {
+    return Boolean(this.fromDate && this.throughDate && this.fromDate > this.throughDate);
+  }
+  protected hasFilters(): boolean {
+    return Boolean(this.statusFilter || this.fromDate || this.throughDate);
+  }
+  protected clearFilters(): void {
+    this.statusFilter = '';
+    this.fromDate = '';
+    this.throughDate = '';
+  }
   protected close(): void {
     this.detailsRequest++;
     this.historyRequest++;

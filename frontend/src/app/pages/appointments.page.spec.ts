@@ -193,6 +193,46 @@ describe('appointment rescheduling', () => {
     expect(root.textContent).toContain('Appointment marked as no-show.');
   });
 
+  it('filters appointments by status and inclusive local date range, and clears filters', async () => {
+    const records = [
+      { ...original, id: 11, startsAt: new Date(2090, 0, 1, 12).toISOString(), status: 'NO_SHOW' },
+      { ...original, id: 12, startsAt: new Date(2090, 0, 2, 12).toISOString(), status: 'SCHEDULED' },
+      { ...original, id: 13, startsAt: new Date(2090, 0, 3, 12).toISOString(), status: 'CANCELLED' },
+    ];
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of(records);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
+      return of([]);
+    });
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const status = root.querySelector<HTMLSelectElement>('select[name="appointmentStatusFilter"]')!;
+    expect(status.textContent).toContain('No-show');
+    status.value = 'NO_SHOW';
+    status.dispatchEvent(new Event('change'));
+    const from = root.querySelector<HTMLInputElement>('input[name="appointmentFromDate"]')!;
+    from.value = '2090-01-01';
+    from.dispatchEvent(new Event('input'));
+    const through = root.querySelector<HTMLInputElement>('input[name="appointmentThroughDate"]')!;
+    through.value = '2090-01-02';
+    through.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    expect(root.textContent).toContain('1 of 3 appointments');
+    expect(root.textContent).toContain('NO_SHOW');
+    expect(root.textContent).not.toContain('Appointment #12');
+    expect(root.textContent).not.toContain('Appointment #13');
+
+    const clear = Array.from(root.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'Clear filters')!;
+    clear.click();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('3 of 3 appointments');
+  });
+
   it('opens the linked appointment and displays its rescheduling history', async () => {
     TestBed.overrideProvider(ActivatedRoute, { useValue: { snapshot: { queryParamMap: convertToParamMap({ appointmentId: '1' }) } } });
     api.get.mockImplementation((path: string) => {
