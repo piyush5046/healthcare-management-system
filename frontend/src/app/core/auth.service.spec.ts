@@ -40,6 +40,32 @@ describe('demo authentication', () => {
     expect(auth.token()).toBeNull();
   });
 
+  it('changes the password with the active token and clears the local session on success', async () => {
+    await signIn();
+    const pending = auth.changePassword('current-password-123', 'new-password-456');
+    const request = http.expectOne('/api/auth/change-password');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.headers.get('Authorization')).toBe('Bearer demo-token');
+    expect(request.request.body).toEqual({
+      currentPassword: 'current-password-123',
+      newPassword: 'new-password-456',
+    });
+    request.flush(null);
+    await pending;
+    expect(auth.account()).toBeNull();
+    expect(auth.token()).toBeNull();
+  });
+
+  it('keeps the session when the password change is rejected', async () => {
+    await signIn();
+    const pending = auth.changePassword('incorrect-current', 'new-password-456');
+    const failure = expect(pending).rejects.toMatchObject({ status: 400 });
+    http.expectOne('/api/auth/change-password').flush({}, { status: 400, statusText: 'Bad Request' });
+    await failure;
+    expect(auth.account()?.email).toBe('demo@example.test');
+    expect(auth.token()).toBe('demo-token');
+  });
+
   it('attaches credentials only to local API calls and clears expired sessions', async () => {
     await signIn();
     const client = TestBed.inject(HttpClient);

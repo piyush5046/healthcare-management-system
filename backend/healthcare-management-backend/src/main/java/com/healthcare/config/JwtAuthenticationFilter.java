@@ -27,18 +27,20 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         String authorization = request.getHeader("Authorization");
         if (authorization != null && authorization.startsWith("Bearer ")) {
-            long id;
+            TokenService.TokenClaims claims;
             try {
-                id = tokens.userId(authorization.substring(7));
+                claims = tokens.claims(authorization.substring(7));
             } catch (JwtException | IllegalArgumentException ex) {
                 response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
                 return;
             }
-            users.findById(id).ifPresent(user -> {
-                var authentication = new UsernamePasswordAuthenticationToken(
-                        user.getId(), null, List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole())));
-                SecurityContextHolder.getContext().setAuthentication(authentication);
-            });
+            users.findById(claims.userId())
+                    .filter(user -> user.getTokenVersion() == claims.version())
+                    .ifPresent(user -> {
+                        var authentication = new UsernamePasswordAuthenticationToken(
+                                user.getId(), null, List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole())));
+                        SecurityContextHolder.getContext().setAuthentication(authentication);
+                    });
         }
         chain.doFilter(request, response);
     }

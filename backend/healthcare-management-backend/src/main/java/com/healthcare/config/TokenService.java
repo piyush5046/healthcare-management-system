@@ -22,14 +22,19 @@ public class TokenService {
         Instant now = Instant.now();
         return Jwts.builder()
                 .subject(user.getId().toString())
+                .claim("ver", user.getTokenVersion())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(900)))
                 .signWith(key)
                 .compact();
     }
 
-    public long userId(String token) {
-        String subject = Jwts.parser().verifyWith(key).build().parseSignedClaims(token).getPayload().getSubject();
-        return Long.parseLong(subject);
+    public TokenClaims claims(String token) {
+        var claims = Jwts.parser().verifyWith(key).build().parseSignedClaims(token).getPayload();
+        Long version = claims.get("ver", Long.class);
+        if (version == null) throw new IllegalArgumentException("Token version is missing");
+        return new TokenClaims(Long.parseLong(claims.getSubject()), version);
     }
+
+    public record TokenClaims(long userId, long version) { }
 }

@@ -22,6 +22,7 @@ import { errorMessage } from '../core/api.service';
         <h2>{{ registering ? 'Create your account' : 'Welcome back' }}</h2>
         <p>{{ registering ? 'Create a patient account to explore the demo.' : 'Sign in to your healthcare workspace.' }}</p>
         @if (expired) { <div class="notice warning" role="status">Your session has expired. Please sign in again.</div> }
+        @if (passwordChanged) { <div class="notice success" role="status">Password changed. Your other sessions were signed out. Sign in with your new password.</div> }
         @if (success()) { <div class="notice success" role="status">{{ success() }}</div> }
         @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
         <form #form="ngForm" (ngSubmit)="submit()" class="form-stack">
@@ -40,6 +41,7 @@ export class AuthPage {
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
   protected readonly expired = inject(ActivatedRoute).snapshot.queryParamMap.has('expired');
+  protected readonly passwordChanged = inject(ActivatedRoute).snapshot.queryParamMap.has('passwordChanged');
   protected readonly error = signal('');
   protected readonly success = signal('');
   protected readonly busy = signal(false);

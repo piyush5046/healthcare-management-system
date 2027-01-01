@@ -24,6 +24,11 @@ export class AuthService {
     this.account.set(account);
   }
 
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    await firstValueFrom(this.http.post<void>('/api/auth/change-password', { currentPassword, newPassword }));
+    this.logout();
+  }
+
   logout(): void {
     this.accessToken = null;
     this.account.set(null);
