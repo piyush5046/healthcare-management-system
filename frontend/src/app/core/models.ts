@@ -13,6 +13,15 @@ export interface Doctor {
   reviewCount?: number;
 }
 export interface DoctorReview { id: number; rating: number; comment: string | null; createdAt: string }
+export interface ModerationReview {
+  id: number;
+  appointmentId: number;
+  doctorName: string;
+  rating: number;
+  comment: string | null;
+  createdAt: string;
+  hidden: boolean;
+}
 export type DayOfWeek = 'MONDAY' | 'TUESDAY' | 'WEDNESDAY' | 'THURSDAY' | 'FRIDAY' | 'SATURDAY' | 'SUNDAY';
 export interface AvailabilityWindow { day: DayOfWeek; startMinute: number; endMinute: number }
 export interface AvailabilitySchedule { timezone: string; windows: AvailabilityWindow[] }

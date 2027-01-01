@@ -116,10 +116,11 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 .andExpect(status().isOk());
 
         send(post(firstReviewPath), patient, Map.of("rating", 0)).andExpect(status().isBadRequest());
-        send(post(firstReviewPath), patient, Map.of("rating", 5, "comment", "  Helpful visit  "))
+        JsonNode firstReview = body(send(post(firstReviewPath), patient, Map.of("rating", 5, "comment", "  Helpful visit  "))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.rating").value(5))
-                .andExpect(jsonPath("$.comment").value("Helpful visit"));
+                .andExpect(jsonPath("$.comment").value("Helpful visit")));
+        long firstReviewId = firstReview.get("id").asLong();
         send(post(firstReviewPath), patient, Map.of("rating", 4)).andExpect(status().isConflict());
         send(post(secondReviewPath), other, Map.of("rating", 4, "comment", "x".repeat(1001)))
                 .andExpect(status().isBadRequest());
@@ -138,6 +139,30 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         assertNotNull(doctorSummary);
         assertEquals(4.0, doctorSummary.get("averageRating").asDouble());
         assertEquals(2, doctorSummary.get("reviewCount").asInt());
+
+        mvc.perform(get("/admin/reviews").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/admin/reviews").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isForbidden());
+        JsonNode moderationQueue = body(mvc.perform(get("/admin/reviews").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()));
+        assertEquals(2, moderationQueue.size());
+        send(patch("/admin/reviews/" + firstReviewId + "/visibility"), admin, Map.of("hidden", true))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.hidden").value(true));
+        mvc.perform(get("/admin/reviews").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.id == " + firstReviewId + ")].hidden").value(true));
+        mvc.perform(get("/doctors").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == " + doctorId + ")].averageRating").value(3.0))
+                .andExpect(jsonPath("$[?(@.id == " + doctorId + ")].reviewCount").value(1));
+        send(patch("/admin/reviews/" + firstReviewId + "/visibility"), patient, Map.of("hidden", true))
+                .andExpect(status().isForbidden());
+        send(patch("/admin/reviews/" + firstReviewId + "/visibility"), doctor, Map.of("hidden", true))
+                .andExpect(status().isForbidden());
+        send(patch("/admin/reviews/" + firstReviewId + "/visibility"), admin, Map.of("hidden", false))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.hidden").value(false));
+        mvc.perform(get("/audit-events").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].action").value("DOCTOR_REVIEW_RESTORED"));
     }
 
     @Test

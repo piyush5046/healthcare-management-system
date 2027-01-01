@@ -1,0 +1,2 @@
+ALTER TABLE doctor_reviews
+    ADD COLUMN hidden BOOLEAN NOT NULL DEFAULT FALSE;
