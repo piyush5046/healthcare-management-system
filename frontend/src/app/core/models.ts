@@ -24,9 +24,10 @@ export interface AppointmentWaitlistEntry {
   doctorId: number;
   doctorName: string;
   startsAt: string;
-  status: 'WAITING' | 'NOTIFIED' | 'WITHDRAWN';
+  status: 'WAITING' | 'NOTIFIED' | 'OFFERED' | 'BOOKED' | 'EXPIRED' | 'CLOSED' | 'WITHDRAWN';
   createdAt: string;
   notifiedAt: string | null;
+  offerExpiresAt: string | null;
 }
 export interface RescheduleHistory {
   id: number;

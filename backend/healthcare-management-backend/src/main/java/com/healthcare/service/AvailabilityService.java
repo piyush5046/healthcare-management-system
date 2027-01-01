@@ -1,11 +1,13 @@
 package com.healthcare.service;
 
 import com.healthcare.entity.Appointment;
+import com.healthcare.entity.AppointmentWaitlistEntry;
 import com.healthcare.entity.Doctor;
 import com.healthcare.entity.DoctorAvailability;
 import com.healthcare.entity.DoctorTimeOff;
 import com.healthcare.entity.Notification;
 import com.healthcare.repository.AppointmentRepository;
+import com.healthcare.repository.AppointmentWaitlistRepository;
 import com.healthcare.repository.DoctorAvailabilityRepository;
 import com.healthcare.repository.DoctorRepository;
 import com.healthcare.repository.DoctorTimeOffRepository;
@@ -36,16 +38,18 @@ public class AvailabilityService {
     private final DoctorRepository doctors;
     private final DoctorAvailabilityRepository availability;
     private final AppointmentRepository appointments;
+    private final AppointmentWaitlistRepository waitlist;
     private final DoctorTimeOffRepository timeOff;
     private final AuditService audit;
     private final NotificationService notifications;
 
     public AvailabilityService(DoctorRepository doctors, DoctorAvailabilityRepository availability,
-                               AppointmentRepository appointments, DoctorTimeOffRepository timeOff, AuditService audit,
-                               NotificationService notifications) {
+                               AppointmentRepository appointments, AppointmentWaitlistRepository waitlist,
+                               DoctorTimeOffRepository timeOff, AuditService audit, NotificationService notifications) {
         this.doctors = doctors;
         this.availability = availability;
         this.appointments = appointments;
+        this.waitlist = waitlist;
         this.timeOff = timeOff;
         this.audit = audit;
         this.notifications = notifications;
@@ -202,11 +206,14 @@ public class AvailabilityService {
         if (date.isBefore(LocalDate.now(zone))) return List.of();
         Instant start = date.atStartOfDay(zone).toInstant();
         Instant end = date.plusDays(1).atStartOfDay(zone).toInstant();
+        Instant now = Instant.now();
         Set<Instant> booked = appointments.findByDoctorIdAndStartsAtGreaterThanEqualAndStartsAtLessThanAndStatusNot(
                 doctorId, start, end, Appointment.Status.CANCELLED).stream()
                 .map(Appointment::getStartsAt).collect(Collectors.toSet());
+        Set<Instant> held = waitlist.findByDoctorIdAndOfferExpiresAtAfterAndStatus(
+                        doctorId, now, AppointmentWaitlistEntry.Status.OFFERED).stream()
+                .map(AppointmentWaitlistEntry::getStartsAt).collect(Collectors.toSet());
         List<DoctorTimeOff> blocks = timeOff.findByDoctorIdAndDate(doctorId, date);
-        Instant now = Instant.now();
         List<Instant> result = new ArrayList<>();
         for (DoctorAvailability window : availability.findByDoctorIdAndDay(doctorId, date.getDayOfWeek())) {
             for (int minute = window.getStartMinute(); minute < window.getEndMinute(); minute += 30) {
@@ -214,7 +221,9 @@ public class AvailabilityService {
                     int slotMinute = minute;
                     boolean blocked = blocks.stream().anyMatch(block -> block.getStartMinute() < slotMinute + 30
                             && block.getEndMinute() > slotMinute);
-                    if (slot.isAfter(now) && booked.contains(slot) == bookedOnly && !blocked) result.add(slot);
+                    if (slot.isAfter(now) && booked.contains(slot) == bookedOnly && !held.contains(slot) && !blocked) {
+                        result.add(slot);
+                    }
                 }
             }
         }

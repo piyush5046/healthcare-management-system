@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { ApiService } from '../core/api.service';
+import { AppointmentWaitlistEntry } from '../core/models';
 import { WaitlistPage } from './waitlist.page';
 
 describe('appointment waitlist page', () => {
@@ -44,6 +45,35 @@ describe('appointment waitlist page', () => {
 
     expect(api.post).toHaveBeenCalledWith('/waitlist', { doctorId: 4, startsAt: slot });
     expect(root.textContent).toContain('You joined the waitlist.');
-    expect(root.textContent).toContain('Waiting for the slot to open');
+    expect(root.textContent).toContain('Waiting for an offer');
+  });
+
+  it('accepts an active offer and refreshes the waitlist', async () => {
+    const offered: AppointmentWaitlistEntry = {
+      id: 8, doctorId: 4, doctorName: 'Waitlist Doctor', startsAt: slot,
+      status: 'OFFERED' as const, createdAt: '2090-01-01T10:00:00Z',
+      notifiedAt: '2090-01-02T10:00:00Z', offerExpiresAt: '2090-01-02T10:15:00Z',
+    };
+    const booked: AppointmentWaitlistEntry = { ...offered, status: 'BOOKED' };
+    let currentEntry = offered;
+    api.get.mockImplementation((path: string) => path === '/doctors'
+      ? of([{ id: 4, name: 'Waitlist Doctor', specialization: 'General', timezone: 'Asia/Kolkata' }])
+      : path === '/waitlist' ? of([currentEntry]) : of([]));
+    api.post.mockImplementation(() => {
+      currentEntry = booked;
+      return of({ appointmentId: 12, waitlistEntry: booked });
+    });
+    const fixture = TestBed.createComponent(WaitlistPage);
+    fixture.detectChanges();
+    await fixture.componentInstance['load']();
+    await fixture.whenStable();
+
+    await fixture.componentInstance['accept'](offered);
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.post).toHaveBeenCalledWith('/waitlist/8/accept', {});
+    expect(fixture.componentInstance['entries']()[0].status).toBe('BOOKED');
+    expect(fixture.nativeElement.textContent).toContain('Offer accepted. Your appointment is booked.');
   });
 });
