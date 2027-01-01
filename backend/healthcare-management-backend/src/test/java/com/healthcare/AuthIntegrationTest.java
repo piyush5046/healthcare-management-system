@@ -51,7 +51,12 @@ import static org.mockito.Mockito.verify;
         "spring.datasource.password=",
         "spring.datasource.driver-class-name=org.h2.Driver",
         "spring.jpa.hibernate.ddl-auto=create-drop",
-        "app.jwt-secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        "app.jwt-secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "app.auth-rate-limit.login-ip-max-attempts=100000",
+        "app.auth-rate-limit.failed-login-email-max-attempts=100000",
+        "app.auth-rate-limit.registration-ip-max-attempts=100000",
+        "app.auth-rate-limit.email-request-ip-max-attempts=100000",
+        "app.auth-rate-limit.token-redemption-ip-max-attempts=100000"
 })
 class AuthIntegrationTest extends DatabaseTestSupport {
     @Autowired MockMvc mvc;
