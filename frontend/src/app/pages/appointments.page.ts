@@ -7,7 +7,7 @@ import { firstValueFrom, forkJoin, of } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { dateInTimezone, formatLocalSlot, localDate, localSlots, localTimeZone } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
-import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorReview, Note, PatientMedicalHistory, Prescription, RescheduleHistory, RescheduleRequest } from '../core/models';
+import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorReview, Note, PatientMedicalHistory, Prescription, RescheduleHistory, RescheduleRequest, VisitSummary } from '../core/models';
 
 @Component({
   imports: [CommonModule, FormsModule],
@@ -158,6 +158,26 @@ import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorRevi
         }
         <div class="detail-section"><h3>Notes</h3>@if (notes().length === 0) { <p class="muted">No notes yet.</p> } @for (note of notes(); track note.id) { <div class="detail-item"><p>{{ note.content }}</p><small>{{ note.createdAt | date:'medium' }}</small></div> }</div>
         <div class="detail-section"><h3>Prescriptions</h3>@if (prescriptions().length === 0) { <p class="muted">No prescriptions yet.</p> } @for (prescription of prescriptions(); track prescription.id) { <div class="detail-item"><strong>{{ prescription.medication }}</strong><p>{{ prescription.dosage }} · {{ prescription.instructions }}</p></div> }</div>
+        @if (appointment.status === 'COMPLETED') {
+          <div class="detail-section"><h3>Visit summary</h3>
+            @if (auth.account()?.role === 'DOCTOR') {
+              <p class="form-help">Use synthetic demo information only. The patient can view this summary after the visit.</p>
+              <form #visitSummaryForm="ngForm" (ngSubmit)="saveVisitSummary(appointment)" class="form-stack">
+                <label>Summary<textarea name="visitSummary" required maxlength="5000" rows="4" [(ngModel)]="visitSummaryText" placeholder="Summary of the completed visit"></textarea></label>
+                <label>Follow-up instructions<textarea name="followUpInstructions" required maxlength="5000" rows="4" [(ngModel)]="followUpInstructions" placeholder="Instructions for the patient"></textarea></label>
+                <label>Follow-up date (optional)<input name="followUpDate" type="date" [(ngModel)]="followUpDate"></label>
+                <small class="form-help">If selected, the patient receives an in-app reminder on this UTC calendar date.</small>
+                <button class="button secondary" type="submit" [disabled]="visitSummaryForm.invalid || busy()">{{ busy() ? 'Saving…' : visitSummary() ? 'Update summary' : 'Publish summary' }}</button>
+              </form>
+              @if (visitSummary(); as savedSummary) { <small class="muted">Last updated {{ savedSummary.updatedAt | date:'medium' }}</small> }
+            } @else if (visitSummary(); as savedSummary) {
+              <div class="detail-item"><strong>Summary</strong><p class="preserve-lines">{{ savedSummary.summary }}</p></div>
+              <div class="detail-item"><strong>Follow-up instructions</strong><p class="preserve-lines">{{ savedSummary.followUpInstructions }}</p></div>
+              @if (savedSummary.followUpDate) { <div class="detail-item"><strong>Follow-up date</strong><p>{{ savedSummary.followUpDate }}</p></div> }
+              <small class="muted">Updated {{ savedSummary.updatedAt | date:'medium' }}</small>
+            } @else { <p class="muted">Your doctor has not shared a visit summary yet.</p> }
+          </div>
+        }
         @if (auth.account()?.role === 'DOCTOR' && (appointment.status === 'CONFIRMED' || appointment.status === 'IN_PROGRESS' || appointment.status === 'COMPLETED')) {
           <div class="detail-section"><h3>Add a note</h3><form #noteForm="ngForm" (ngSubmit)="addNote(appointment)" class="form-stack"><label>Note<textarea name="content" required maxlength="2000" rows="3" [(ngModel)]="note" placeholder="Synthetic demo note"></textarea></label><button class="button secondary" type="submit" [disabled]="noteForm.invalid || busy()">Add note</button></form></div>
           <div class="detail-section"><h3>Add a prescription</h3><form #prescriptionForm="ngForm" (ngSubmit)="addPrescription(appointment)" class="form-stack"><label>Medication<input name="medication" required maxlength="200" [(ngModel)]="prescription.medication"></label><label>Dosage<input name="dosage" required maxlength="200" [(ngModel)]="prescription.dosage"></label><label>Instructions<textarea name="instructions" required maxlength="1000" rows="2" [(ngModel)]="prescription.instructions"></textarea></label><button class="button secondary" type="submit" [disabled]="prescriptionForm.invalid || busy()">Add prescription</button></form></div>
@@ -194,6 +214,7 @@ export class AppointmentsPage implements OnInit, OnDestroy {
   protected readonly slotsLoaded = signal(false);
   protected readonly notes = signal<Note[]>([]);
   protected readonly prescriptions = signal<Prescription[]>([]);
+  protected readonly visitSummary = signal<VisitSummary | null>(null);
   protected readonly medicalHistory = signal<PatientMedicalHistory | null>(null);
   protected readonly medicalHistoryLoading = signal(false);
   protected readonly medicalHistoryError = signal('');
@@ -232,6 +253,9 @@ export class AppointmentsPage implements OnInit, OnDestroy {
   protected rescheduleStartsAt = '';
   protected note = '';
   protected prescription = { medication: '', dosage: '', instructions: '' };
+  protected visitSummaryText = '';
+  protected followUpInstructions = '';
+  protected followUpDate = '';
   protected reviewRating = 5;
   protected reviewComment = '';
 
@@ -370,6 +394,10 @@ export class AppointmentsPage implements OnInit, OnDestroy {
     this.medicalHistoryError.set('');
     this.note = '';
     this.prescription = { medication: '', dosage: '', instructions: '' };
+    this.visitSummary.set(null);
+    this.visitSummaryText = '';
+    this.followUpInstructions = '';
+    this.followUpDate = '';
     this.reviewRating = 5;
     this.reviewComment = '';
   }
@@ -418,6 +446,10 @@ export class AppointmentsPage implements OnInit, OnDestroy {
     this.detailsLoading.set(true);
     this.note = '';
     this.prescription = { medication: '', dosage: '', instructions: '' };
+    this.visitSummary.set(null);
+    this.visitSummaryText = '';
+    this.followUpInstructions = '';
+    this.followUpDate = '';
     void this.loadHistory(appointment.id);
     void this.loadActivity(appointment.id);
     void this.loadRequests(appointment.id);
@@ -429,10 +461,16 @@ export class AppointmentsPage implements OnInit, OnDestroy {
       const data = await firstValueFrom(forkJoin({
         notes: this.api.get<Note[]>(`/appointments/${appointment.id}/notes`),
         prescriptions: this.api.get<Prescription[]>(`/appointments/${appointment.id}/prescriptions`),
+        visitSummary: appointment.status === 'COMPLETED'
+          ? this.api.get<VisitSummary | null>(`/appointments/${appointment.id}/visit-summary`) : of(null),
       }));
       if (request === this.detailsRequest) {
         this.notes.set(data.notes);
         this.prescriptions.set(data.prescriptions);
+        this.visitSummary.set(data.visitSummary);
+        this.visitSummaryText = data.visitSummary?.summary ?? '';
+        this.followUpInstructions = data.visitSummary?.followUpInstructions ?? '';
+        this.followUpDate = data.visitSummary?.followUpDate ?? '';
         this.detailsReady.set(true);
       }
     } catch (error: unknown) {
@@ -515,6 +553,8 @@ export class AppointmentsPage implements OnInit, OnDestroy {
       APPOINTMENT_CANCELLED: 'Appointment cancelled',
       APPOINTMENT_COMPLETED: 'Appointment completed',
       APPOINTMENT_NO_SHOW: 'Marked as no-show',
+      VISIT_SUMMARY_CREATED: 'Visit summary published',
+      VISIT_SUMMARY_UPDATED: 'Visit summary updated',
       APPOINTMENT_RESCHEDULED: 'Appointment rescheduled',
       RESCHEDULE_REQUESTED: 'Reschedule requested',
       RESCHEDULE_REQUEST_ACCEPTED: 'Reschedule request accepted',
@@ -706,6 +746,25 @@ export class AppointmentsPage implements OnInit, OnDestroy {
       await firstValueFrom(this.api.post<Prescription>(`/appointments/${appointment.id}/prescriptions`, this.prescription));
       await this.open(appointment);
       this.success.set('Prescription added.');
+    } catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
+  }
+  protected async saveVisitSummary(appointment: Appointment): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    this.success.set('');
+    try {
+      const summary = await firstValueFrom(this.api.put<VisitSummary>(
+        `/appointments/${appointment.id}/visit-summary`,
+        {
+          summary: this.visitSummaryText,
+          followUpInstructions: this.followUpInstructions,
+          followUpDate: this.followUpDate || null,
+        },
+      ));
+      this.visitSummary.set(summary);
+      this.success.set('Visit summary saved.');
+      await this.loadActivity(appointment.id);
     } catch (error: unknown) { this.error.set(errorMessage(error)); }
     finally { this.busy.set(false); }
   }

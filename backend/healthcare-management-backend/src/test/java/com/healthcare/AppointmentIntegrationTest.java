@@ -25,6 +25,7 @@ import com.healthcare.repository.UserAccountRepository;
 import com.healthcare.service.AppointmentService;
 import com.healthcare.service.AppointmentReminderService;
 import com.healthcare.service.AppointmentWaitlistService;
+import com.healthcare.service.VisitFollowUpReminderService;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -33,6 +34,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -78,6 +80,7 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     @Autowired AppointmentService appointmentService;
     @Autowired AppointmentReminderService appointmentReminders;
     @Autowired AppointmentWaitlistService appointmentWaitlist;
+    @Autowired VisitFollowUpReminderService visitFollowUpReminders;
     @MockBean JavaMailSender mailSender;
 
     @BeforeEach
@@ -675,6 +678,72 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         assertTrue(messages.get(2).getText().contains(movedStartsAt.toString()));
         assertEquals("email-patient@example.com", messages.get(3).getTo()[0]);
         assertTrue(messages.get(3).getText().contains("cancelled"));
+    }
+
+    @Test
+    void completedVisitsHavePatientSummariesAuditedEditsAndOneFollowUpReminder() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("summary-patient@example.com");
+        register("summary-other@example.com");
+        String patient = login("summary-patient@example.com", "patient-password-123");
+        String other = login("summary-other@example.com", "patient-password-123");
+        long patientId = users.findByEmail("summary-patient@example.com").orElseThrow().getId();
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "summary-doctor@example.com", "password", "summary-doctor-password-123",
+                "name", "Summary Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("summary-doctor@example.com", "summary-doctor-password-123");
+        allowAllWeek(doctor);
+
+        Instant startsAt = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        long appointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String summaryPath = "/appointments/" + appointmentId + "/visit-summary";
+        LocalDate followUpDate = LocalDate.now(ZoneOffset.UTC).plusDays(2);
+        Map<String, Object> summary = Map.of("summary", "Synthetic visit summary",
+                "followUpInstructions", "Synthetic follow-up instructions", "followUpDate", followUpDate.toString());
+
+        mvc.perform(get(summaryPath).header("Authorization", "Bearer " + patient)).andExpect(status().isConflict());
+        send(put(summaryPath), doctor, summary).andExpect(status().isConflict());
+        mvc.perform(get(summaryPath).header("Authorization", "Bearer " + other)).andExpect(status().isNotFound());
+
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "COMPLETED"))
+                .andExpect(status().isOk());
+        send(put(summaryPath), doctor, Map.of("summary", "Synthetic visit summary",
+                "followUpInstructions", "Synthetic instructions", "followUpDate",
+                LocalDate.now(ZoneOffset.UTC).minusDays(1).toString())).andExpect(status().isBadRequest());
+
+        send(put(summaryPath), doctor, summary).andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary").value("Synthetic visit summary"))
+                .andExpect(jsonPath("$.followUpDate").value(followUpDate.toString()));
+        send(put(summaryPath), doctor, summary).andExpect(status().isOk());
+        Map<String, Object> updatedSummary = Map.of("summary", "Updated synthetic visit summary",
+                "followUpInstructions", "Synthetic follow-up instructions", "followUpDate", followUpDate.toString());
+        send(put(summaryPath), doctor, updatedSummary).andExpect(status().isOk());
+
+        mvc.perform(get(summaryPath).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary").value("Updated synthetic visit summary"))
+                .andExpect(jsonPath("$.followUpInstructions").value("Synthetic follow-up instructions"));
+        JsonNode activity = body(mvc.perform(get("/appointments/" + appointmentId + "/activity")
+                .header("Authorization", "Bearer " + patient)).andExpect(status().isOk()));
+        assertTrue(activity.toString().contains("VISIT_SUMMARY_CREATED"));
+        assertTrue(activity.toString().contains("VISIT_SUMMARY_UPDATED"));
+        assertEquals(2, auditEvents.findByResourceTypeAndResourceIdOrderByIdAsc("APPOINTMENT", appointmentId)
+                .stream().filter(event -> event.getAction().startsWith("VISIT_SUMMARY_")
+                        && !event.getAction().equals("VISIT_SUMMARY_READ")).count());
+        assertEquals(2, reminderCount(patientId, appointmentId, Notification.Type.VISIT_SUMMARY_AVAILABLE));
+
+        visitFollowUpReminders.dispatchDueReminders(followUpDate.minusDays(1));
+        assertEquals(0, reminderCount(patientId, appointmentId, Notification.Type.VISIT_FOLLOW_UP_REMINDER));
+        visitFollowUpReminders.dispatchDueReminders(followUpDate);
+        visitFollowUpReminders.dispatchDueReminders(followUpDate);
+        assertEquals(1, reminderCount(patientId, appointmentId, Notification.Type.VISIT_FOLLOW_UP_REMINDER));
+        assertEquals(0, reminderCount(users.findByEmail("summary-doctor@example.com").orElseThrow().getId(),
+                appointmentId, Notification.Type.VISIT_FOLLOW_UP_REMINDER));
     }
 
     @Test

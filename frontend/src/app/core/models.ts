@@ -98,6 +98,14 @@ export interface RescheduleRequest {
   resolvedAt: string | null;
 }
 export interface Note { id: number; content: string; createdAt: string }
+export interface VisitSummary {
+  appointmentId: number;
+  summary: string;
+  followUpInstructions: string;
+  followUpDate: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
 export interface Prescription { id: number; medication: string; dosage: string; instructions: string }
 export interface Invoice {
   id: number;

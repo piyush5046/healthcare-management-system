@@ -10,7 +10,7 @@ import { AppointmentsPage } from './appointments.page';
 describe('appointment rescheduling', () => {
   const original = { id: 1, patientId: 2, doctorId: 3, startsAt: '2090-01-02T09:00:00Z', status: 'SCHEDULED' };
   const target = '2090-01-02T10:00:00Z';
-  const api = { get: vi.fn(), patch: vi.fn(), post: vi.fn() };
+  const api = { get: vi.fn(), patch: vi.fn(), post: vi.fn(), put: vi.fn() };
   const auth = { account: vi.fn() };
 
   beforeEach(() => {
@@ -19,6 +19,7 @@ describe('appointment rescheduling', () => {
     api.get.mockReset();
     api.patch.mockReset();
     api.post.mockReset();
+    api.put.mockReset();
     auth.account.mockReturnValue({ id: 2, role: 'PATIENT' });
     api.get.mockImplementation((path: string) => {
       if (path === '/appointments') return of([original]);
@@ -354,6 +355,7 @@ describe('appointment rescheduling', () => {
       if (path === '/appointments') return of([completed]);
       if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
       if (path === '/appointments/31/review') return of(null);
+      if (path === '/appointments/31/visit-summary') return of(null);
       return of([]);
     });
     api.post.mockReturnValue(of(savedReview));
@@ -384,6 +386,87 @@ describe('appointment rescheduling', () => {
     expect(root.textContent).toContain('4 / 5 stars');
     expect(root.textContent).toContain('Helpful doctor');
     expect(root.querySelector('select[name="reviewRating"]')).toBeNull();
+  });
+
+  it('shows a completed visit summary to the patient', async () => {
+    const completed = { ...original, id: 32, status: 'COMPLETED' };
+    const summary = {
+      appointmentId: 32,
+      summary: 'Synthetic visit summary',
+      followUpInstructions: 'Synthetic follow-up instructions',
+      followUpDate: '2090-01-10',
+      createdAt: '2090-01-02T10:00:00Z',
+      updatedAt: '2090-01-02T10:00:00Z',
+    };
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([completed]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
+      if (path === '/appointments/32/visit-summary') return of(summary);
+      return of([]);
+    });
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'View details')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(root.textContent).toContain('Synthetic visit summary');
+    expect(root.textContent).toContain('Synthetic follow-up instructions');
+    expect(root.textContent).toContain('2090-01-10');
+    expect(root.querySelector('textarea[name="visitSummary"]')).toBeNull();
+  });
+
+  it('lets the assigned doctor publish a completed visit summary', async () => {
+    auth.account.mockReturnValue({ id: 3, role: 'DOCTOR' });
+    const completed = { ...original, id: 33, status: 'COMPLETED' };
+    const summary = {
+      appointmentId: 33,
+      summary: 'Synthetic summary',
+      followUpInstructions: 'Synthetic instructions',
+      followUpDate: '2090-01-10',
+      createdAt: '2090-01-02T10:00:00Z',
+      updatedAt: '2090-01-02T10:00:00Z',
+    };
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([completed]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
+      if (path === '/appointments/33/visit-summary') return of(null);
+      return of([]);
+    });
+    api.put.mockReturnValue(of(summary));
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'View details')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const summaryField = root.querySelector<HTMLTextAreaElement>('textarea[name="visitSummary"]')!;
+    summaryField.value = summary.summary;
+    summaryField.dispatchEvent(new Event('input'));
+    const instructionsField = root.querySelector<HTMLTextAreaElement>('textarea[name="followUpInstructions"]')!;
+    instructionsField.value = summary.followUpInstructions;
+    instructionsField.dispatchEvent(new Event('input'));
+    const followUpDate = root.querySelector<HTMLInputElement>('input[name="followUpDate"]')!;
+    followUpDate.value = summary.followUpDate;
+    followUpDate.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    summaryField.closest('form')!.dispatchEvent(new Event('submit'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.put).toHaveBeenCalledWith('/appointments/33/visit-summary', {
+      summary: summary.summary,
+      followUpInstructions: summary.followUpInstructions,
+      followUpDate: summary.followUpDate,
+    });
+    expect(root.textContent).toContain('Visit summary saved.');
+    expect(root.textContent).toContain('Last updated');
   });
 
   it('opens the linked appointment and displays its rescheduling history', async () => {
