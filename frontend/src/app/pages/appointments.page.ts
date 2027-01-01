@@ -7,7 +7,7 @@ import { firstValueFrom, forkJoin, of } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { dateInTimezone, formatLocalSlot, localDate, localSlots, localTimeZone } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
-import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorReview, Note, PatientMedicalHistory, Prescription, RescheduleHistory, RescheduleRequest, VisitSummary } from '../core/models';
+import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorReview, LabOrder, Note, PatientMedicalHistory, Prescription, RescheduleHistory, RescheduleRequest, VisitSummary } from '../core/models';
 
 @Component({
   imports: [CommonModule, FormsModule],
@@ -158,6 +158,35 @@ import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorRevi
         }
         <div class="detail-section"><h3>Notes</h3>@if (notes().length === 0) { <p class="muted">No notes yet.</p> } @for (note of notes(); track note.id) { <div class="detail-item"><p>{{ note.content }}</p><small>{{ note.createdAt | date:'medium' }}</small></div> }</div>
         <div class="detail-section"><h3>Prescriptions</h3>@if (prescriptions().length === 0) { <p class="muted">No prescriptions yet.</p> } @for (prescription of prescriptions(); track prescription.id) { <div class="detail-item"><strong>{{ prescription.medication }}</strong><p>{{ prescription.dosage }} · {{ prescription.instructions }}</p></div> }</div>
+        <div class="detail-section"><h3>Lab tests and results</h3>
+          <p class="form-help">Demo records only. Results are shared with the patient and assigned doctor.</p>
+          @if (labOrders().length === 0) { <p class="muted">No lab tests have been ordered for this visit.</p> }
+          @for (order of labOrders(); track order.id) {
+            <div class="detail-item">
+              <strong>{{ order.testName }}</strong>
+              @if (order.instructions) { <p class="preserve-lines">{{ order.instructions }}</p> }
+              @if (order.result) {
+                <p><strong>Result</strong></p>
+                <p class="preserve-lines">{{ order.result }}</p>
+                <small>Published {{ order.resultedAt | date:'medium' }}</small>
+              } @else { <p class="muted">The result has not been published yet.</p> }
+              @if (auth.account()?.role === 'DOCTOR' && (appointment.status === 'CONFIRMED' || appointment.status === 'IN_PROGRESS' || appointment.status === 'COMPLETED')) {
+                <form #labResultForm="ngForm" (ngSubmit)="publishLabResult(appointment, order)" class="form-stack">
+                  <label>{{ order.result ? 'Update result' : 'Publish result' }}<textarea [name]="'labResult-' + order.id" required maxlength="10000" rows="4" [(ngModel)]="labResultDrafts[order.id]" placeholder="Synthetic test result"></textarea></label>
+                  <small class="form-help">Publishing or correcting a result notifies the patient. Use synthetic data only.</small>
+                  <button class="button secondary" type="submit" [disabled]="labResultForm.invalid || busy()">{{ order.result ? 'Update result' : 'Publish result' }}</button>
+                </form>
+              }
+            </div>
+          }
+          @if (auth.account()?.role === 'DOCTOR' && (appointment.status === 'CONFIRMED' || appointment.status === 'IN_PROGRESS' || appointment.status === 'COMPLETED')) {
+            <form #labOrderForm="ngForm" (ngSubmit)="createLabOrder(appointment)" class="form-stack">
+              <label>Test name<input name="labTestName" required maxlength="200" [(ngModel)]="labOrderDraft.testName"></label>
+              <label>Instructions (optional)<textarea name="labInstructions" maxlength="1000" rows="2" [(ngModel)]="labOrderDraft.instructions"></textarea></label>
+              <button class="button secondary" type="submit" [disabled]="labOrderForm.invalid || busy()">Add lab test</button>
+            </form>
+          }
+        </div>
         @if (appointment.status === 'COMPLETED') {
           <div class="detail-section"><h3>Visit summary</h3>
             @if (auth.account()?.role === 'DOCTOR') {
@@ -191,7 +220,7 @@ import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorRevi
           @else { <form #reviewForm="ngForm" (ngSubmit)="submitReview(appointment)" class="form-stack"><label>Rating<select name="reviewRating" required [(ngModel)]="reviewRating">@for (rating of [5, 4, 3, 2, 1]; track rating) { <option [ngValue]="rating">{{ rating }} star{{ rating === 1 ? '' : 's' }}</option> }</select></label><label>Comment (optional)<textarea name="reviewComment" maxlength="1000" rows="3" [(ngModel)]="reviewComment" placeholder="Share a brief note about your visit"></textarea></label><button class="button secondary" type="submit" [disabled]="reviewForm.invalid || reviewSubmitting()">{{ reviewSubmitting() ? 'Submitting…' : 'Submit review' }}</button></form> }
         </div>
       }
-    </section> } @else if (auth.account()?.role !== 'ADMIN') { <section class="card details-placeholder"><span class="empty-icon">◫</span><h2>Visit details</h2><p>Select an appointment to view its rescheduling history, notes and prescriptions.</p></section> }
+    </section>     } @else if (auth.account()?.role !== 'ADMIN') { <section class="card details-placeholder"><span class="empty-icon">◫</span><h2>Visit details</h2><p>Select an appointment to view its rescheduling history, notes, prescriptions and lab results.</p></section> }
     </div>
   `,
 })
@@ -214,6 +243,7 @@ export class AppointmentsPage implements OnInit, OnDestroy {
   protected readonly slotsLoaded = signal(false);
   protected readonly notes = signal<Note[]>([]);
   protected readonly prescriptions = signal<Prescription[]>([]);
+  protected readonly labOrders = signal<LabOrder[]>([]);
   protected readonly visitSummary = signal<VisitSummary | null>(null);
   protected readonly medicalHistory = signal<PatientMedicalHistory | null>(null);
   protected readonly medicalHistoryLoading = signal(false);
@@ -253,6 +283,8 @@ export class AppointmentsPage implements OnInit, OnDestroy {
   protected rescheduleStartsAt = '';
   protected note = '';
   protected prescription = { medication: '', dosage: '', instructions: '' };
+  protected labOrderDraft = { testName: '', instructions: '' };
+  protected labResultDrafts: Record<number, string> = {};
   protected visitSummaryText = '';
   protected followUpInstructions = '';
   protected followUpDate = '';
@@ -394,6 +426,9 @@ export class AppointmentsPage implements OnInit, OnDestroy {
     this.medicalHistoryError.set('');
     this.note = '';
     this.prescription = { medication: '', dosage: '', instructions: '' };
+    this.labOrders.set([]);
+    this.labOrderDraft = { testName: '', instructions: '' };
+    this.labResultDrafts = {};
     this.visitSummary.set(null);
     this.visitSummaryText = '';
     this.followUpInstructions = '';
@@ -461,12 +496,17 @@ export class AppointmentsPage implements OnInit, OnDestroy {
       const data = await firstValueFrom(forkJoin({
         notes: this.api.get<Note[]>(`/appointments/${appointment.id}/notes`),
         prescriptions: this.api.get<Prescription[]>(`/appointments/${appointment.id}/prescriptions`),
+        labOrders: this.api.get<LabOrder[]>(`/appointments/${appointment.id}/lab-orders`),
         visitSummary: appointment.status === 'COMPLETED'
           ? this.api.get<VisitSummary | null>(`/appointments/${appointment.id}/visit-summary`) : of(null),
       }));
       if (request === this.detailsRequest) {
         this.notes.set(data.notes);
         this.prescriptions.set(data.prescriptions);
+        this.labOrders.set(data.labOrders);
+        this.labResultDrafts = Object.fromEntries(
+          data.labOrders.map(order => [order.id, order.result ?? '']),
+        );
         this.visitSummary.set(data.visitSummary);
         this.visitSummaryText = data.visitSummary?.summary ?? '';
         this.followUpInstructions = data.visitSummary?.followUpInstructions ?? '';
@@ -555,6 +595,9 @@ export class AppointmentsPage implements OnInit, OnDestroy {
       APPOINTMENT_NO_SHOW: 'Marked as no-show',
       VISIT_SUMMARY_CREATED: 'Visit summary published',
       VISIT_SUMMARY_UPDATED: 'Visit summary updated',
+      LAB_ORDER_CREATED: 'Lab test ordered',
+      LAB_RESULT_PUBLISHED: 'Lab result published',
+      LAB_RESULT_UPDATED: 'Lab result updated',
       APPOINTMENT_RESCHEDULED: 'Appointment rescheduled',
       RESCHEDULE_REQUESTED: 'Reschedule requested',
       RESCHEDULE_REQUEST_ACCEPTED: 'Reschedule request accepted',
@@ -746,6 +789,35 @@ export class AppointmentsPage implements OnInit, OnDestroy {
       await firstValueFrom(this.api.post<Prescription>(`/appointments/${appointment.id}/prescriptions`, this.prescription));
       await this.open(appointment);
       this.success.set('Prescription added.');
+    } catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
+  }
+  protected async createLabOrder(appointment: Appointment): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    this.success.set('');
+    try {
+      await firstValueFrom(this.api.post<LabOrder>(
+        `/appointments/${appointment.id}/lab-orders`,
+        this.labOrderDraft,
+      ));
+      await this.open(appointment);
+      this.success.set('Lab test order added.');
+    } catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
+  }
+  protected async publishLabResult(appointment: Appointment, order: LabOrder): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    this.success.set('');
+    try {
+      await firstValueFrom(this.api.put<LabOrder>(
+        `/appointments/${appointment.id}/lab-orders/${order.id}/result`,
+        { result: this.labResultDrafts[order.id] ?? '' },
+      ));
+      await this.open(appointment);
+      this.success.set(order.result ? 'Lab result updated.' : 'Lab result published.');
+      await this.loadActivity(appointment.id);
     } catch (error: unknown) { this.error.set(errorMessage(error)); }
     finally { this.busy.set(false); }
   }

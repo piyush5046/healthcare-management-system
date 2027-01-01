@@ -5,6 +5,7 @@ import { of, Subject, throwError } from 'rxjs';
 import { ApiService } from '../core/api.service';
 import { formatLocalSlot } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
+import { LabOrder } from '../core/models';
 import { AppointmentsPage } from './appointments.page';
 
 describe('appointment rescheduling', () => {
@@ -417,6 +418,110 @@ describe('appointment rescheduling', () => {
     expect(root.textContent).toContain('Synthetic follow-up instructions');
     expect(root.textContent).toContain('2090-01-10');
     expect(root.querySelector('textarea[name="visitSummary"]')).toBeNull();
+  });
+
+  it('shows published lab results to the patient without doctor controls', async () => {
+    const completed = { ...original, id: 34, status: 'COMPLETED' };
+    const labOrder = {
+      id: 5,
+      appointmentId: 34,
+      testName: 'Synthetic panel',
+      instructions: 'Synthetic instructions',
+      result: 'Synthetic result text',
+      orderedAt: '2090-01-02T10:00:00Z',
+      resultedAt: '2090-01-02T12:00:00Z',
+    };
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([completed]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
+      if (path === '/appointments/34/lab-orders') return of([labOrder]);
+      if (path === '/appointments/34/visit-summary') return of(null);
+      return of([]);
+    });
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'View details')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(root.textContent).toContain('Synthetic panel');
+    expect(root.textContent).toContain('Synthetic result text');
+    expect(root.querySelector('textarea[placeholder="Synthetic test result"]')).toBeNull();
+  });
+
+  it('lets the assigned doctor order a test and publish its result', async () => {
+    auth.account.mockReturnValue({ id: 3, role: 'DOCTOR' });
+    const completed = { ...original, id: 35, status: 'COMPLETED' };
+    const createdOrder = {
+      id: 6,
+      appointmentId: 35,
+      testName: 'Synthetic panel',
+      instructions: '',
+      result: null,
+      orderedAt: '2090-01-02T10:00:00Z',
+      resultedAt: null,
+    };
+    const publishedOrder = { ...createdOrder, result: 'Synthetic result', resultedAt: '2090-01-02T12:00:00Z' };
+    let orders: LabOrder[] = [];
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([completed]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
+      if (path === '/appointments/35/lab-orders') return of(orders);
+      if (path === '/appointments/35/visit-summary') return of(null);
+      return of([]);
+    });
+    api.post.mockImplementation((path: string) => {
+      if (path === '/appointments/35/lab-orders') {
+        orders = [createdOrder];
+        return of(createdOrder);
+      }
+      return of(null);
+    });
+    api.put.mockImplementation((path: string) => {
+      if (path === '/appointments/35/lab-orders/6/result') {
+        orders = [publishedOrder];
+        return of(publishedOrder);
+      }
+      return of(null);
+    });
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'View details')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const testName = root.querySelector<HTMLInputElement>('input[name="labTestName"]')!;
+    testName.value = 'Synthetic panel';
+    testName.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    const orderForm = Array.from(root.querySelectorAll('form')).find(form => form.textContent?.includes('Add lab test'))!;
+    orderForm.dispatchEvent(new Event('submit'));
+    await fixture.whenStable();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(api.post).toHaveBeenCalledWith('/appointments/35/lab-orders', {
+      testName: 'Synthetic panel',
+      instructions: '',
+    });
+    const resultField = root.querySelector<HTMLTextAreaElement>('textarea[placeholder="Synthetic test result"]')!;
+    resultField.value = 'Synthetic result';
+    resultField.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    resultField.closest('form')!.dispatchEvent(new Event('submit'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.put).toHaveBeenCalledWith('/appointments/35/lab-orders/6/result', {
+      result: 'Synthetic result',
+    });
+    expect(root.textContent).toContain('Synthetic result');
   });
 
   it('lets the assigned doctor publish a completed visit summary', async () => {

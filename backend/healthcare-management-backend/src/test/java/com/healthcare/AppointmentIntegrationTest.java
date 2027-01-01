@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -678,6 +679,83 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         assertTrue(messages.get(2).getText().contains(movedStartsAt.toString()));
         assertEquals("email-patient@example.com", messages.get(3).getTo()[0]);
         assertTrue(messages.get(3).getText().contains("cancelled"));
+    }
+
+    @Test
+    void doctorsCanOrderLabTestsAndPublishAuditedResultsToAppointmentParticipants() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("lab-patient@example.com");
+        register("lab-other@example.com");
+        String patient = login("lab-patient@example.com", "patient-password-123");
+        String other = login("lab-other@example.com", "patient-password-123");
+        long patientId = users.findByEmail("lab-patient@example.com").orElseThrow().getId();
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "lab-doctor@example.com", "password", "lab-doctor-password-123",
+                "name", "Lab Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        long otherDoctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "lab-other-doctor@example.com", "password", "lab-other-doctor-password-123",
+                "name", "Other Lab Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("lab-doctor@example.com", "lab-doctor-password-123");
+        String otherDoctor = login("lab-other-doctor@example.com", "lab-other-doctor-password-123");
+        allowAllWeek(doctor);
+        allowAllWeek(otherDoctor);
+
+        Instant startsAt = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        long appointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String ordersPath = "/appointments/" + appointmentId + "/lab-orders";
+        Map<String, String> order = Map.of("testName", "Demo blood panel", "instructions", "Synthetic test instructions");
+        Map<String, String> result = Map.of("result", "Synthetic lab result: within demo range");
+
+        mvc.perform(get(ordersPath).header("Authorization", "Bearer " + other))
+                .andExpect(status().isNotFound());
+        send(post(ordersPath), patient, order).andExpect(status().isForbidden());
+        send(post(ordersPath), doctor, order).andExpect(status().isConflict());
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+
+        send(post(ordersPath), otherDoctor, order).andExpect(status().isNotFound());
+        JsonNode created = body(send(post(ordersPath), doctor, order)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.testName").value("Demo blood panel")));
+        assertTrue(created.get("result").isNull());
+        long orderId = created.get("id").asLong();
+        String resultPath = ordersPath + "/" + orderId + "/result";
+
+        JsonNode pendingOrders = body(mvc.perform(get(ordersPath)
+                .header("Authorization", "Bearer " + patient)).andExpect(status().isOk()));
+        assertTrue(pendingOrders.get(0).get("result").isNull());
+        send(put(resultPath), patient, result).andExpect(status().isForbidden());
+        send(put(resultPath), otherDoctor, result).andExpect(status().isNotFound());
+        send(put(resultPath), doctor, Map.of("result", "  ")).andExpect(status().isBadRequest());
+        send(put(resultPath), doctor, result).andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("Synthetic lab result: within demo range"))
+                .andExpect(jsonPath("$.resultedAt").isNotEmpty());
+        send(put(resultPath), doctor, result).andExpect(status().isOk());
+        assertEquals(1, reminderCount(patientId, appointmentId, Notification.Type.LAB_RESULT_AVAILABLE));
+
+        Map<String, String> correctedResult = Map.of("result", "Corrected synthetic lab result");
+        send(put(resultPath), doctor, correctedResult).andExpect(status().isOk());
+        assertEquals(2, reminderCount(patientId, appointmentId, Notification.Type.LAB_RESULT_AVAILABLE));
+        mvc.perform(get(ordersPath).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].result").value("Corrected synthetic lab result"));
+
+        List<AuditEvent> labAudit = auditEvents
+                .findByResourceTypeAndResourceIdOrderByIdAsc("APPOINTMENT", appointmentId).stream()
+                .filter(event -> event.getAction().equals("LAB_ORDER_CREATED")
+                        || event.getAction().startsWith("LAB_RESULT_"))
+                .toList();
+        assertEquals(3, labAudit.size());
+        JsonNode activity = body(mvc.perform(get("/appointments/" + appointmentId + "/activity")
+                .header("Authorization", "Bearer " + patient)).andExpect(status().isOk()));
+        assertTrue(activity.toString().contains("LAB_ORDER_CREATED"));
+        assertTrue(activity.toString().contains("LAB_RESULT_PUBLISHED"));
+        assertTrue(activity.toString().contains("LAB_RESULT_UPDATED"));
+        assertFalse(activity.toString().contains("Corrected synthetic lab result"));
     }
 
     @Test
