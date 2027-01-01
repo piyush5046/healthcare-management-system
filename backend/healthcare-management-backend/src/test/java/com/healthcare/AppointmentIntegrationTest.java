@@ -502,6 +502,61 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
+    void onlyAssignedDoctorCanMarkStartedAppointmentNoShow() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("no-show-patient@example.com");
+        register("no-show-outsider@example.com");
+        String patient = login("no-show-patient@example.com", "patient-password-123");
+        String outsider = login("no-show-outsider@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "no-show-doctor@example.com", "password", "doctor-password-123",
+                "name", "No-show Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("no-show-doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctor);
+        Instant startsAt = LocalDate.now(ZoneId.of("UTC")).plusDays(3).atTime(10, 0)
+                .atZone(ZoneId.of("UTC")).toInstant();
+        long appointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        long requestId = body(send(post("/appointments/" + appointmentId + "/reschedule-requests"), patient,
+                Map.of("startsAt", startsAt.plusSeconds(3600).toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "NO_SHOW"))
+                .andExpect(status().isConflict());
+        send(patch("/appointments/" + appointmentId + "/status"), outsider, Map.of("status", "NO_SHOW"))
+                .andExpect(status().isNotFound());
+        send(patch("/appointments/" + appointmentId + "/status"), patient, Map.of("status", "NO_SHOW"))
+                .andExpect(status().isConflict());
+
+        jdbc.update("UPDATE appointments SET starts_at=? WHERE id=?",
+                java.sql.Timestamp.from(Instant.now().minusSeconds(60)), appointmentId);
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "NO_SHOW"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NO_SHOW"));
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "NO_SHOW"))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/appointments/" + appointmentId + "/reschedule-requests")
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == " + requestId + ")].status").value("CLOSED"));
+        JsonNode timeline = body(mvc.perform(get("/appointments/" + appointmentId + "/activity")
+                        .header("Authorization", "Bearer " + patient)).andExpect(status().isOk()));
+        boolean noShowRecorded = false;
+        for (JsonNode event : timeline) {
+            if (event.get("action").asText().equals("APPOINTMENT_NO_SHOW")) {
+                assertEquals("DOCTOR", event.get("actorRole").asText());
+                noShowRecorded = true;
+            }
+        }
+        org.junit.jupiter.api.Assertions.assertTrue(noShowRecorded);
+        mvc.perform(get("/appointments").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == " + appointmentId + ")].status").value("NO_SHOW"));
+    }
+
+    @Test
     void reschedulingNotifiesWaitlistForTheReleasedSlot() throws Exception {
         String admin = login("admin@example.com", "admin-password-123");
         register("waitlist-reschedule-owner@example.com");

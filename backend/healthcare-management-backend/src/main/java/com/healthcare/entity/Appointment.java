@@ -9,7 +9,7 @@ import java.time.Instant;
         @Index(name = "idx_appointment_reminder_due", columnList = "status,starts_at")
 })
 public class Appointment {
-    public enum Status { SCHEDULED, CONFIRMED, COMPLETED, CANCELLED }
+    public enum Status { SCHEDULED, CONFIRMED, COMPLETED, CANCELLED, NO_SHOW }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

@@ -163,6 +163,36 @@ describe('appointment rescheduling', () => {
     expect(doctorFixture.nativeElement.textContent).not.toContain('Reschedule');
   });
 
+  it('allows the assigned doctor to mark a started appointment no-show', async () => {
+    auth.account.mockReturnValue({ id: 3, role: 'DOCTOR' });
+    const pastAppointment = { ...original, startsAt: '2090-01-01T09:00:00Z' };
+    let status = 'SCHEDULED';
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([{ ...pastAppointment, status }]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
+      return of([]);
+    });
+    api.patch.mockImplementation((_path: string, body: { status: string }) => {
+      status = body.status;
+      return of({ ...pastAppointment, status });
+    });
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const markNoShow = Array.from(root.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'Mark no-show');
+    expect(markNoShow).toBeDefined();
+    markNoShow!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.patch).toHaveBeenCalledWith('/appointments/1/status', { status: 'NO_SHOW' });
+    expect(root.textContent).toContain('NO_SHOW');
+    expect(root.textContent).toContain('Appointment marked as no-show.');
+  });
+
   it('opens the linked appointment and displays its rescheduling history', async () => {
     TestBed.overrideProvider(ActivatedRoute, { useValue: { snapshot: { queryParamMap: convertToParamMap({ appointmentId: '1' }) } } });
     api.get.mockImplementation((path: string) => {

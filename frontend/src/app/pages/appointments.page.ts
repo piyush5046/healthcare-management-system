@@ -26,6 +26,7 @@ import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, Note, Pres
             @if (auth.account()?.role === 'PATIENT' && appointment.status === 'SCHEDULED') { <button type="button" class="button secondary" (click)="startReschedule(appointment)" [disabled]="busy()">Reschedule</button> }
             @if (auth.account()?.role === 'DOCTOR' && appointment.status === 'SCHEDULED') { <button type="button" class="button secondary" (click)="changeStatus(appointment, 'CONFIRMED')" [disabled]="busy()">Confirm</button> }
             @if (auth.account()?.role === 'DOCTOR' && appointment.status === 'CONFIRMED') { <button type="button" class="button secondary" (click)="changeStatus(appointment, 'COMPLETED')" [disabled]="busy()">Complete</button> }
+            @if (auth.account()?.role === 'DOCTOR' && (appointment.status === 'SCHEDULED' || appointment.status === 'CONFIRMED') && canMarkNoShow(appointment)) { <button type="button" class="button secondary" (click)="changeStatus(appointment, 'NO_SHOW')" [disabled]="busy()">Mark no-show</button> }
             @if (auth.account()?.role !== 'ADMIN' && (appointment.status === 'SCHEDULED' || appointment.status === 'CONFIRMED')) { <button type="button" class="button subtle danger-text" (click)="changeStatus(appointment, 'CANCELLED')" [disabled]="busy()">Cancel visit</button> }
           </div>
         </div>
@@ -243,6 +244,7 @@ export class AppointmentsPage implements OnInit {
       APPOINTMENT_CONFIRMED: 'Appointment confirmed',
       APPOINTMENT_CANCELLED: 'Appointment cancelled',
       APPOINTMENT_COMPLETED: 'Appointment completed',
+      APPOINTMENT_NO_SHOW: 'Marked as no-show',
       APPOINTMENT_RESCHEDULED: 'Appointment rescheduled',
       RESCHEDULE_REQUESTED: 'Reschedule requested',
       RESCHEDULE_REQUEST_ACCEPTED: 'Reschedule request accepted',
@@ -394,9 +396,12 @@ export class AppointmentsPage implements OnInit {
       await firstValueFrom(this.api.patch<Appointment>(`/appointments/${appointment.id}/status`, { status }));
       await this.load();
       if (this.selected()?.id === appointment.id) await this.loadRequests(appointment.id);
-      this.success.set(`Appointment ${status.toLowerCase()}.`);
+      this.success.set(status === 'NO_SHOW' ? 'Appointment marked as no-show.' : `Appointment ${status.toLowerCase()}.`);
     } catch (error: unknown) { this.error.set(errorMessage(error)); }
     finally { this.busy.set(false); }
+  }
+  protected canMarkNoShow(appointment: Appointment): boolean {
+    return new Date(appointment.startsAt).getTime() <= Date.now();
   }
   protected async addNote(appointment: Appointment): Promise<void> {
     this.busy.set(true);
