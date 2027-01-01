@@ -34,4 +34,23 @@ describe('notifications page', () => {
     expect(Array.from(root.querySelectorAll('a')).map(link => link.textContent?.trim()))
       .toEqual(['View appointment', 'View appointment', 'View waitlist']);
   });
+
+  it('labels and links appointment lifecycle notifications', async () => {
+    api.get.mockReturnValue(of([
+      { id: 1, type: 'APPOINTMENT_BOOKED', resourceId: 7, createdAt: '2030-01-01T10:00:00Z', readAt: null },
+      { id: 2, type: 'APPOINTMENT_STATUS_CHANGED', resourceId: 8, createdAt: '2030-01-02T10:00:00Z', readAt: null },
+      { id: 3, type: 'APPOINTMENT_RESCHEDULED', resourceId: 9, createdAt: '2030-01-03T10:00:00Z', readAt: null },
+    ]));
+    const fixture = TestBed.createComponent(NotificationsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.textContent).toContain('Appointment booked');
+    expect(root.textContent).toContain('Appointment status updated');
+    expect(root.textContent).toContain('Appointment time changed');
+    expect(Array.from(root.querySelectorAll('a')).map(link => link.textContent?.trim()))
+      .toEqual(['View appointment', 'View appointment', 'View rescheduling history']);
+  });
 });

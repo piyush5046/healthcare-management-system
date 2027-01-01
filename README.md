@@ -407,10 +407,12 @@ API endpoints (base URL `http://localhost:8080/api`):
 - `GET /notifications`: returns the latest 100 in-app notifications for the
   current user. `PATCH /notifications/{id}/read` marks an owned notification
   as read. Appointment-related notifications use the appointment ID as
-  `resourceId`; invoice notifications use the invoice ID. Booking confirmations
-  and appointment changes are emailed to the relevant participants. Reminder
-  emails are opt-in; there is no SMS delivery. In-app reminder notices link to
-  the appointment.
+  `resourceId`; invoice notifications use the invoice ID. Booking and patient
+  rescheduling create in-app notices for both participants; status changes
+  notify the other participant. Booking, status, rescheduling and reminder
+  notices link back to the appointment. Booking confirmations and appointment
+  changes are emailed to the relevant participants. Reminder emails are
+  opt-in; there is no SMS delivery.
 - `GET /notification-preferences`: returns the signed-in user's reminder
   delivery settings. `PUT /notification-preferences` replaces all settings;
   for example

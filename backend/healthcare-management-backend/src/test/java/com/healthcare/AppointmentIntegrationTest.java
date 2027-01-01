@@ -441,6 +441,9 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         Map<String, Object> booking = Map.of("doctorId", doctorId, "startsAt", Instant.ofEpochSecond(nextSlot).toString());
         long appointmentId = body(send(post("/appointments"), patient, booking).andExpect(status().isCreated()))
                 .get("id").asLong();
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.type == 'APPOINTMENT_BOOKED' && @.resourceId == " + appointmentId + ")]").isNotEmpty());
         JsonNode doctorNotifications = body(mvc.perform(get("/notifications").header("Authorization", "Bearer " + doctorToken))
                 .andExpect(status().isOk()));
         assertEquals("APPOINTMENT_BOOKED", doctorNotifications.get(0).get("type").asText());
@@ -762,9 +765,13 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
         send(post("/appointments"), second, Map.of("doctorId", doctorId, "startsAt", startsAt.toString()))
                 .andExpect(status().isConflict());
-        body(send(post("/waitlist/" + entryId + "/accept"), patient, Map.of())
+        long acceptedAppointmentId = body(send(post("/waitlist/" + entryId + "/accept"), patient, Map.of())
                 .andExpect(status().isOk()).andExpect(jsonPath("$.waitlistEntry.status").value("BOOKED")))
                 .get("appointmentId").asLong();
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.type == 'APPOINTMENT_BOOKED' && @.resourceId == "
+                        + acceptedAppointmentId + ")]").isNotEmpty());
         mvc.perform(get("/waitlist").header("Authorization", "Bearer " + second))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("CLOSED"));
         send(post("/waitlist"), second, Map.of("doctorId", doctorId, "startsAt", startsAt.toString()))
@@ -1168,12 +1175,14 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 .andExpect(jsonPath("$[0].status").value("SCHEDULED"));
         confirmTimeOff(doctor, block, List.of()).andExpect(status().isConflict());
         mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].type").value("APPOINTMENT_BOOKED"))
+                .andExpect(jsonPath("$[0].resourceId").value(existing));
         long first = body(confirmTimeOff(doctor, block, List.of(ack(existing, nine, "SCHEDULED")))
                 .andExpect(status().isCreated()))
                 .get("id").asLong();
         mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
                 .andExpect(jsonPath("$[0].type").value("APPOINTMENT_TIME_OFF_CONFLICT"))
                 .andExpect(jsonPath("$[0].resourceId").value(existing));
         send(delete("/doctors/me/time-off/" + first), otherDoctor, Map.of()).andExpect(status().isNotFound());
@@ -1374,6 +1383,9 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 .andExpect(jsonPath("$.id").value(appointment)).andExpect(jsonPath("$.doctorId").value(doctorId))
                 .andExpect(jsonPath("$.startsAt").value(target.toString())).andExpect(jsonPath("$.status").value("SCHEDULED"));
         mvc.perform(get("/notifications").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.type == 'APPOINTMENT_RESCHEDULED' && @.resourceId == " + appointment + ")]").isNotEmpty());
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.type == 'APPOINTMENT_RESCHEDULED' && @.resourceId == " + appointment + ")]").isNotEmpty());
         mvc.perform(get("/audit-events").param("action", "APPOINTMENT_RESCHEDULED")

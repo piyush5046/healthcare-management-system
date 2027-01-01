@@ -142,6 +142,7 @@ public class AppointmentWaitlistService {
         closeWaiting(doctorId, entry.getStartsAt());
         audit.record(patientId, "WAITLIST_OFFER_ACCEPTED", "APPOINTMENT_WAITLIST", id);
         audit.record(patientId, "APPOINTMENT_BOOKED", "APPOINTMENT", appointment.getId());
+        notifications.send(patientId, Notification.Type.APPOINTMENT_BOOKED, appointment.getId());
         notifications.send(doctor.getUser().getId(), Notification.Type.APPOINTMENT_BOOKED, appointment.getId());
         emails.sendBookingConfirmation(patient, appointment.getId(), appointment.getStartsAt());
         emails.sendBookingConfirmation(doctor.getUser(), appointment.getId(), appointment.getStartsAt());
