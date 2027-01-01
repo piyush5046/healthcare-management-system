@@ -253,6 +253,69 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
+    void patientMedicalHistoryIsVisibleOnlyToTheAssignedDoctorBeforeAnUpcomingVisit() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("medical-history-patient@example.com");
+        register("medical-history-other-patient@example.com");
+        String patient = login("medical-history-patient@example.com", "patient-password-123");
+        String otherPatient = login("medical-history-other-patient@example.com", "patient-password-123");
+        long patientId = users.findByEmail("medical-history-patient@example.com").orElseThrow().getId();
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "medical-history-doctor@example.com", "password", "medical-history-doctor-password-123",
+                "name", "History Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        body(send(post("/doctors"), admin, Map.of(
+                "email", "medical-history-other-doctor@example.com", "password", "medical-history-other-doctor-password-123",
+                "name", "Other History Doctor", "specialization", "General")).andExpect(status().isCreated()));
+        String doctor = login("medical-history-doctor@example.com", "medical-history-doctor-password-123");
+        String otherDoctor = login("medical-history-other-doctor@example.com", "medical-history-other-doctor-password-123");
+        allowAllWeek(doctor);
+
+        mvc.perform(get("/patients/me/medical-history").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.allergies").doesNotExist());
+        send(put("/patients/me/medical-history"), doctor,
+                Map.of("allergies", "Latex", "conditions", "Asthma")).andExpect(status().isForbidden());
+        send(put("/patients/me/medical-history"), patient,
+                Map.of("allergies", "  Penicillin  ", "conditions", "  Asthma  "))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.allergies").value("Penicillin"))
+                .andExpect(jsonPath("$.conditions").value("Asthma"));
+        send(put("/patients/me/medical-history"), patient,
+                Map.of("allergies", "x".repeat(2001), "conditions", "Asthma"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/patients/me/medical-history").header("Authorization", "Bearer " + otherPatient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.conditions").doesNotExist());
+
+        Instant startsAt = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        long appointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String historyPath = "/appointments/" + appointmentId + "/medical-history";
+        mvc.perform(get(historyPath).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(historyPath).header("Authorization", "Bearer " + otherDoctor))
+                .andExpect(status().isNotFound());
+        mvc.perform(get(historyPath).header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.allergies").value("Penicillin"))
+                .andExpect(jsonPath("$.conditions").value("Asthma"))
+                .andExpect(jsonPath("$.patientId").doesNotExist());
+
+        send(put("/patients/me/medical-history"), patient,
+                Map.of("allergies", "Penicillin", "conditions", "Asthma")).andExpect(status().isOk());
+        send(put("/patients/me/medical-history"), patient,
+                Map.of("allergies", "Penicillin", "conditions", "Asthma, hypertension")).andExpect(status().isOk());
+        List<String> historyActions = auditEvents.findByResourceTypeAndResourceIdOrderByIdAsc(
+                        "PATIENT_MEDICAL_HISTORY", patientId).stream().map(event -> event.getAction()).toList();
+        assertEquals(List.of("MEDICAL_HISTORY_UPDATED", "MEDICAL_HISTORY_UPDATED"), historyActions);
+
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "COMPLETED"))
+                .andExpect(status().isOk());
+        mvc.perform(get(historyPath).header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
     void doctorBookingAndStatusWorkflowEnforcesOwnership() throws Exception {
         String admin = login("admin@example.com", "admin-password-123");
         register("patient@example.com");

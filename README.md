@@ -11,6 +11,8 @@ incorrect.
 - Patient account registration with BCrypt password hashing.
 - Login with a 15-minute bearer token.
 - Authenticated account details and a patient-owned profile.
+- Patient-managed synthetic allergy and condition history, visible only to the
+  assigned doctor before an upcoming appointment.
 - Admin-created doctor accounts and a doctor directory.
 - Patient booking, rescheduling and cancellation, confirmed-visit rescheduling
   requests, rescheduling history, doctor confirmation, completion and no-show
@@ -190,6 +192,12 @@ API endpoints (base URL `http://localhost:8080/api`):
 - `GET /patients/me`, `PUT /patients/me`: the authenticated patient's own
   profile. The `PUT` body is `{"name":"Demo Patient","phone":"555-0101"}`;
   `GET` returns 404 until a profile is saved.
+- `GET /patients/me/medical-history`: patient only; returns the patient's
+  allergies and ongoing conditions, or null fields if no history is saved.
+- `PUT /patients/me/medical-history`: patient only; replaces both fields, each
+  up to 2000 characters, for example
+  `{"allergies":"Penicillin","conditions":"Asthma"}`. Use empty strings or
+  `null` to clear a field. Changes are audited without recording the values.
 - `POST /doctors`: admin only, creates a doctor account and profile; body
   `{"email":"doctor@example.com","password":"a-long-password","name":"Demo Doctor","specialization":"General"}`.
 - `GET /doctors`: authenticated doctor directory. Each doctor includes a
@@ -254,6 +262,10 @@ API endpoints (base URL `http://localhost:8080/api`):
   doctor can have only one non-cancelled appointment
   per slot. Existing doctors start
   with no availability and must set their schedules before new bookings.
+- `GET /appointments/{id}/medical-history`: assigned doctor only, for an
+  upcoming scheduled or confirmed appointment. Returns only the patient's
+  allergies and ongoing conditions; past or terminal appointments are not
+  eligible. Use synthetic data only.
 - `GET /appointments`: patients see their own, doctors see theirs, and admins
   see all.
 - `GET /appointments/{id}/review`: patient only; returns that patient's review
@@ -335,10 +347,10 @@ API endpoints (base URL `http://localhost:8080/api`):
   that it was not automatically cancelled. Rescheduling and request notices
   link to the appointment's details.
 - `GET /audit-events`: admin only; returns the latest 100 recorded events.
-  The demo records successful registration and login, patient profile updates,
-  doctor creation, appointment changes, doctor review response changes, note
-  and prescription creation and reads, availability and time-off changes, and
-  invoice creation/payment status changes. Events contain IDs,
+  The demo records successful registration and login, patient profile and
+  medical history updates, doctor creation, appointment changes, doctor review
+  response changes, note and prescription creation and reads, availability
+  and time-off changes, and invoice creation/payment status changes. Events contain IDs,
   actions and timestamps, not note text or credentials. Failed attempts and
   other reads are not recorded; the logs are neither tamper-proof nor a
   compliance solution.

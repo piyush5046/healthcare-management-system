@@ -372,6 +372,33 @@ describe('appointment rescheduling', () => {
     expect(api.get.mock.calls.filter(([path]) => path.endsWith('/reschedule-history'))).toHaveLength(2);
   });
 
+  it('shows read-only medical history to the assigned doctor before an upcoming visit', async () => {
+    auth.account.mockReturnValue({ id: 3, role: 'DOCTOR' });
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([original]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
+      if (path === '/appointments/1/medical-history') return of({
+        allergies: 'Penicillin', conditions: 'Asthma',
+      });
+      return of([]);
+    });
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'View details')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.get).toHaveBeenCalledWith('/appointments/1/medical-history');
+    expect(root.textContent).toContain('Patient medical history');
+    expect(root.textContent).toContain('Penicillin');
+    expect(root.textContent).toContain('Asthma');
+    expect(root.querySelector('textarea[name="allergies"]')).toBeNull();
+  });
+
   it('keeps visit details available when history fails and allows retry', async () => {
     let historyFails = true;
     api.get.mockImplementation((path: string) => {

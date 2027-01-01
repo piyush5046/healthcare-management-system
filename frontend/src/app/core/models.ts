@@ -34,6 +34,7 @@ export interface DoctorTimeOff { id: number; date: string; startMinute: number; 
 export interface TimeOffBlock { date: string; startMinute: number; endMinute: number }
 export interface TimeOffConflict { id: number; patientId: number; startsAt: string; status: 'SCHEDULED' | 'CONFIRMED' }
 export interface PatientProfile { id: number; name: string; phone: string | null }
+export interface PatientMedicalHistory { allergies: string | null; conditions: string | null }
 export interface Appointment {
   id: number;
   patientId: number;
