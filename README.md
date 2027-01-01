@@ -22,8 +22,8 @@ incorrect.
 - Role-specific frontend for patients, doctors, and administrators.
 
 All self-registered accounts have the `PATIENT` role. Full medical records,
-real payment processing, refresh tokens, deployment manifests, and CI
-pipelines are not yet implemented. Authentication lacks production controls such
+real payment processing, refresh tokens, and deployment manifests are not yet
+implemented. Authentication lacks production controls such
 as rate limiting, account recovery, email verification, and revocation.
 
 ## Backend setup
@@ -123,6 +123,12 @@ Run frontend checks from `frontend`:
 npm test -- --watch=false
 npm run build
 ```
+
+GitHub Actions runs the backend suite against H2 and a disposable MySQL 8
+service, plus the frontend tests and production build, on pushes and pull
+requests. The MySQL credentials in the workflow are for that isolated CI
+service only. Requiring these checks before merging is a separate repository
+branch-protection setting.
 
 API endpoints (base URL `http://localhost:8080/api`):
 
