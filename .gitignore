@@ -1,0 +1,154 @@
+# IDE and Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+.project
+.classpath
+.c9/
+*.launch
+.settings/
+*.sublime-workspace
+
+# Build artifacts
+target/
+dist/
+build/
+*.jar
+*.war
+*.ear
+*.class
+out/
+
+# Dependencies
+node_modules/
+.npm
+bower_components/
+m2_home/
+
+# Test coverage
+coverage/
+.nyc_output/
+junit.xml
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Runtime
+.env
+.env.local
+.env.*.local
+*.pid
+*.seed
+*.pid.lock
+
+# Docker
+.dockerignore
+docker-compose.override.yml
+
+# Kubernetes
+kube-config
+kubeconfig.yml
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+mysql_data/
+
+# Frontend build
+frontend/dist/
+frontend/.angular/
+frontend/node_modules/
+
+# Backend build
+backend/healthcare-management-backend/target/
+backend/healthcare-management-backend/.mvn/
+
+# OS files
+Thumbs.db
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# IDE settings
+*.iml
+*.ipr
+*.iws
+.gradle/
+
+# Git
+.git/
+
+# Temporary files
+*.tmp
+*.temp
+.tmp/
+
+# Sensitive files
+application-prod.yml
+secrets.yml
+.credentials
+private.key
+
+# Package lock (optional, but recommended)
+# package-lock.json
+# pom.xml.backup
+
+# Cache
+.cache/
+.eslintcache
+.stylelintcache
+
+# Angular
+.angular/
+angular.json.backup
+dist/
+
+# Node
+npm-debug.log
+.node_modules
+.npm-cache
+
+# Python (if needed)
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# IntelliJ
+*.iml
+.idea/
+
+# Eclipse
+.classpath
+.project
+.settings/
+
+# NetBeans
+nbproject/
+build/
+nbbuild/
+dist/
+nbdist/
+.nb-gradle/
+
+# Local environment files
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Misc
+.tern-port
+.vuepress/dist
+.cache/
+.nuxt/
+dist/
+.cache/
+.output/
