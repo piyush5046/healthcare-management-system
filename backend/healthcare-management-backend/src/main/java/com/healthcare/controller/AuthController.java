@@ -5,6 +5,7 @@ import com.healthcare.entity.UserAccount;
 import com.healthcare.repository.UserAccountRepository;
 import com.healthcare.service.AccountService;
 import com.healthcare.service.AuditService;
+import com.healthcare.service.PasswordResetService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -31,14 +32,16 @@ public class AuthController {
     private final TokenService tokens;
     private final AccountService accounts;
     private final AuditService audit;
+    private final PasswordResetService passwordResets;
 
     public AuthController(UserAccountRepository users, PasswordEncoder passwords, TokenService tokens,
-                          AccountService accounts, AuditService audit) {
+                          AccountService accounts, AuditService audit, PasswordResetService passwordResets) {
         this.users = users;
         this.passwords = passwords;
         this.tokens = tokens;
         this.accounts = accounts;
         this.audit = audit;
+        this.passwordResets = passwordResets;
     }
 
     public record Credentials(@NotBlank @Email @Size(max = 254) String email,
@@ -48,6 +51,13 @@ public class AuthController {
     public record PasswordChangeRequest(@NotBlank @Size(max = 72) String currentPassword,
                                         @NotBlank @Size(min = 12, max = 72) String newPassword) {
     }
+
+    public record PasswordResetRequest(@NotBlank @Email @Size(max = 254) String email) { }
+
+    public record PasswordResetCompletion(@NotBlank @Size(max = 128) String token,
+                                          @NotBlank @Size(min = 12, max = 72) String newPassword) { }
+
+    public record PasswordResetResponse(String message) { }
 
     public record AccountResponse(Long id, String email, String role) {
         static AccountResponse from(UserAccount user) {
@@ -92,7 +102,22 @@ public class AuthController {
         if (users.changePassword(user.getId(), passwords.encode(request.newPassword())) != 1) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         }
+        passwordResets.invalidateForUser(user.getId());
         audit.record(user.getId(), "PASSWORD_CHANGED", "ACCOUNT", user.getId());
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    @PostMapping("/password-reset-requests")
+    public ResponseEntity<PasswordResetResponse> requestPasswordReset(
+            @Valid @RequestBody PasswordResetRequest request) {
+        passwordResets.request(request.email());
+        return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(
+                new PasswordResetResponse("If an account exists for that email, reset instructions will be sent."));
+    }
+
+    @PostMapping("/password-resets")
+    public ResponseEntity<Void> resetPassword(@Valid @RequestBody PasswordResetCompletion request) {
+        passwordResets.reset(request.token(), request.newPassword());
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 

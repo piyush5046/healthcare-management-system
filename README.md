@@ -11,6 +11,7 @@ incorrect.
 - Patient account registration with BCrypt password hashing.
 - Login with a 15-minute bearer token.
 - Password changes that require the current password and revoke all active tokens.
+- Email password recovery with single-use, expiring links that revoke all active tokens.
 - Authenticated account details and a patient-owned profile.
 - Patient-managed synthetic allergy and condition history, visible only to the
   assigned doctor before an upcoming appointment.
@@ -167,8 +168,10 @@ and time-off schedules use the doctor's configured time zone.
 The access token is stored in memory only: refreshing the page signs you out.
 It expires after 15 minutes, and there is no refresh-token flow. Changing a
 password increments the account's token version, immediately invalidating
-previous access tokens; the user must sign in again. Demo billing does not
-process or verify payments.
+previous access tokens; the user must sign in again. Password recovery uses a
+single-use 30-minute link and requires working SMTP credentials. Set
+`APP_FRONTEND_URL` to the public frontend origin so links open the right site.
+Demo billing does not process or verify payments.
 
 Run frontend checks from `frontend`:
 
@@ -194,6 +197,14 @@ API endpoints (base URL `http://localhost:8080/api`):
 - `POST /auth/change-password`: authenticated; body
   `{"currentPassword":"the-current-password","newPassword":"a-new-long-password"}`.
   Returns 204 and invalidates all existing access tokens for the account.
+- `POST /auth/password-reset-requests`: public; body
+  `{"email":"patient@example.com"}`. Always returns the same 202 response
+  whether or not the account exists. Reset emails to an account are throttled
+  to one per minute.
+- `POST /auth/password-resets`: public; body
+  `{"token":"the-single-use-email-token","newPassword":"a-new-long-password"}`.
+  Returns 204 on success, consumes the token, and invalidates all existing
+  access tokens. Reset links expire after 30 minutes.
 - `GET /auth/me`: send `Authorization: Bearer <accessToken>`.
 - `GET /patients/me`, `PUT /patients/me`: the authenticated patient's own
   profile. The `PUT` body is `{"name":"Demo Patient","phone":"555-0101"}`;

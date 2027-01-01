@@ -29,6 +29,15 @@ export class AuthService {
     this.logout();
   }
 
+  async requestPasswordReset(email: string): Promise<void> {
+    await firstValueFrom(this.http.post<void>('/api/auth/password-reset-requests', { email }));
+  }
+
+  async resetPassword(token: string, newPassword: string): Promise<void> {
+    await firstValueFrom(this.http.post<void>('/api/auth/password-resets', { token, newPassword }));
+    this.logout();
+  }
+
   logout(): void {
     this.accessToken = null;
     this.account.set(null);
