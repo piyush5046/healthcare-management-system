@@ -1,14 +1,13 @@
 import { CommonModule } from '@angular/common';
 import { Component, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { dateInTimezone, formatLocalSlot, localDate } from '../core/appointment-slots';
 import { AppointmentWaitlistEntry, Doctor } from '../core/models';
 
 @Component({
-  imports: [CommonModule, FormsModule, RouterLink],
+  imports: [CommonModule, FormsModule],
   template: `
     <div class="page-heading"><div><div class="eyebrow">YOUR BACKUP PLAN</div><h1>Appointment waitlist</h1><p>Get notified when a booked slot opens. Joining does not book the appointment.</p></div><button class="button secondary" type="button" (click)="load()" [disabled]="loading()">Refresh</button></div>
     @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
@@ -27,7 +26,7 @@ import { AppointmentWaitlistEntry, Doctor } from '../core/models';
               <div class="list-row">
                 <div class="row-main"><strong>{{ formatSlot(slot) }}</strong><small>Doctor local date: {{ date }}</small></div>
                 @if (existingEntry(slot); as entry) {
-                  <span class="count-pill">{{ entry.status === 'WAITING' ? 'On waitlist' : 'Notified' }}</span>
+                  <span class="count-pill">{{ entry.status === 'WAITING' ? 'On waitlist' : entry.status === 'OFFERED' ? 'Offer active' : entry.status }}</span>
                 } @else {
                   <button class="button subtle" type="button" (click)="join(slot)" [disabled]="busy()">Join waitlist</button>
                 }
@@ -44,8 +43,12 @@ import { AppointmentWaitlistEntry, Doctor } from '../core/models';
       @if (loaded() && entries().length === 0) { <div class="empty"><strong>No waitlists yet</strong><p>Choose a booked slot above to be notified if it opens.</p></div> }
       @for (entry of entries(); track entry.id) {
         <div class="list-row">
-          <div class="row-main"><strong>{{ entry.doctorName }} · {{ formatSlot(entry.startsAt) }}</strong><small>{{ entry.status === 'WAITING' ? 'Waiting for the slot to open' : entry.status === 'NOTIFIED' ? 'The slot opened; book it if it is still available' : 'Withdrawn' }}</small>@if (entry.status === 'NOTIFIED') { <a routerLink="/doctors">Go to booking</a> }</div>
-          @if (entry.status !== 'WITHDRAWN') { <button class="button subtle danger-text" type="button" (click)="withdraw(entry)" [disabled]="busy()" [attr.aria-label]="'Withdraw waitlist for ' + entry.doctorName + ' ' + formatSlot(entry.startsAt)">Withdraw</button> }
+          <div class="row-main">
+            <strong>{{ entry.doctorName }} · {{ formatSlot(entry.startsAt) }}</strong>
+            <small>{{ entry.status === 'WAITING' ? 'Waiting for an offer' : entry.status === 'OFFERED' ? 'This slot is held for you until ' + formatOfferExpiry(entry.offerExpiresAt) : entry.status === 'BOOKED' ? 'Booked from your waitlist offer' : entry.status === 'EXPIRED' ? 'The offer expired' : entry.status === 'CLOSED' ? 'The slot was booked by another patient' : entry.status === 'NOTIFIED' ? 'A previous waitlist notice was sent' : 'Withdrawn' }}</small>
+            @if (entry.status === 'OFFERED') { <button class="button" type="button" (click)="accept(entry)" [disabled]="busy()">Accept offer and book</button> }
+          </div>
+          @if (entry.status === 'WAITING' || entry.status === 'OFFERED') { <button class="button subtle danger-text" type="button" (click)="withdraw(entry)" [disabled]="busy()" [attr.aria-label]="'Withdraw waitlist for ' + entry.doctorName + ' ' + formatSlot(entry.startsAt)">Withdraw</button> }
         </div>
       }
     </section>
@@ -66,6 +69,9 @@ export class WaitlistPage implements OnInit {
   protected doctorId: number | null = null;
   protected date = localDate(new Date());
   protected readonly formatSlot = formatLocalSlot;
+  protected formatOfferExpiry(value: string | null): string {
+    return value ? new Date(value).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'soon';
+  }
 
   ngOnInit(): void { void this.load(); }
 
@@ -140,6 +146,23 @@ export class WaitlistPage implements OnInit {
       const updated = await firstValueFrom(this.api.delete<AppointmentWaitlistEntry>(`/waitlist/${entry.id}`));
       this.entries.update(entries => entries.map(item => item.id === updated.id ? updated : item));
       this.success.set('Waitlist entry withdrawn.');
+    } catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
+  }
+
+  protected async accept(entry: AppointmentWaitlistEntry): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    this.success.set('');
+    try {
+      const result = await firstValueFrom(this.api.post<{
+        appointmentId: number;
+        waitlistEntry: AppointmentWaitlistEntry;
+      }>(`/waitlist/${entry.id}/accept`, {}));
+      this.entries.update(entries => entries.map(item =>
+        item.id === result.waitlistEntry.id ? result.waitlistEntry : item));
+      await this.load();
+      this.success.set('Offer accepted. Your appointment is booked.');
     } catch (error: unknown) { this.error.set(errorMessage(error)); }
     finally { this.busy.set(false); }
   }

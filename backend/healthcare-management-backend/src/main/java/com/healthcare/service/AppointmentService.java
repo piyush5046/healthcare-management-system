@@ -240,6 +240,9 @@ public class AppointmentService {
         if (!availability.covers(doctorId, startsAt)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Doctor is not available at this time");
         }
+        if (waitlist.hasActiveOffer(doctorId, startsAt)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Slot is temporarily offered to a waitlisted patient");
+        }
         if (appointments.existsByDoctorIdAndStartsAtAndStatusNot(doctorId, startsAt, Appointment.Status.CANCELLED)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Slot already booked");
         }

@@ -30,7 +30,7 @@ describe('notifications page', () => {
     const root: HTMLElement = fixture.nativeElement;
     expect(root.textContent).toContain('Appointment starts in 24 hours');
     expect(root.textContent).toContain('Appointment starts in 1 hour');
-    expect(root.textContent).toContain('A waitlisted appointment slot opened; it is not reserved');
+    expect(root.textContent).toContain('A waitlisted slot is held for you for 15 minutes');
     expect(Array.from(root.querySelectorAll('a')).map(link => link.textContent?.trim()))
       .toEqual(['View appointment', 'View appointment', 'View waitlist']);
   });

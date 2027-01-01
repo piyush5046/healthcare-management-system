@@ -27,7 +27,7 @@ export class NotificationsPage implements OnInit {
   protected label(value: string): string {
     return value === 'APPOINTMENT_REMINDER_24_HOURS' ? 'Appointment starts in 24 hours' :
       value === 'APPOINTMENT_REMINDER_1_HOUR' ? 'Appointment starts in 1 hour' :
-      value === 'WAITLIST_SLOT_AVAILABLE' ? 'A waitlisted appointment slot opened; it is not reserved' :
+      value === 'WAITLIST_SLOT_AVAILABLE' ? 'A waitlisted slot is held for you for 15 minutes' :
       value === 'APPOINTMENT_TIME_OFF_CONFLICT' ? 'Doctor time off was reported for an appointment; it was not automatically cancelled' :
       value === 'APPOINTMENT_RESCHEDULED' ? 'A patient rescheduled an appointment' :
       value === 'RESCHEDULE_REQUESTED' ? 'A patient requested a new appointment time' :

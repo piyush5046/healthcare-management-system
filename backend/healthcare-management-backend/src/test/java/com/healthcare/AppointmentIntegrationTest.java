@@ -20,6 +20,7 @@ import com.healthcare.repository.NotificationRepository;
 import com.healthcare.repository.UserAccountRepository;
 import com.healthcare.service.AppointmentService;
 import com.healthcare.service.AppointmentReminderService;
+import com.healthcare.service.AppointmentWaitlistService;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -65,6 +66,7 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     @Autowired JdbcTemplate jdbc;
     @Autowired AppointmentService appointmentService;
     @Autowired AppointmentReminderService appointmentReminders;
+    @Autowired AppointmentWaitlistService appointmentWaitlist;
     @MockBean JavaMailSender mailSender;
 
     @BeforeEach
@@ -309,9 +311,11 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         register("waitlist-owner@example.com");
         register("waitlist-patient@example.com");
         register("waitlist-second@example.com");
+        register("waitlist-withdrawn@example.com");
         String owner = login("waitlist-owner@example.com", "patient-password-123");
         String patient = login("waitlist-patient@example.com", "patient-password-123");
         String second = login("waitlist-second@example.com", "patient-password-123");
+        String withdrawn = login("waitlist-withdrawn@example.com", "patient-password-123");
         long doctorId = body(send(post("/doctors"), admin, Map.of(
                 "email", "waitlist-doctor@example.com", "password", "doctor-password-123",
                 "name", "Waitlist Doctor", "specialization", "General")).andExpect(status().isCreated()))
@@ -333,13 +337,17 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("WAITING"))
                 .andExpect(jsonPath("$.doctorName").value("Waitlist Doctor"))).get("id").asLong();
-        long withdrawnId = body(send(post("/waitlist"), second,
+        long secondEntryId = body(send(post("/waitlist"), second,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        long withdrawnId = body(send(post("/waitlist"), withdrawn,
                 Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
                 .get("id").asLong();
         send(post("/waitlist"), patient, Map.of("doctorId", doctorId, "startsAt", startsAt.toString()))
                 .andExpect(status().isConflict());
         send(delete("/waitlist/" + entryId), second, Map.of()).andExpect(status().isNotFound());
-        send(delete("/waitlist/" + withdrawnId), second, Map.of()).andExpect(status().isOk())
+        send(delete("/waitlist/" + entryId), second, Map.of()).andExpect(status().isNotFound());
+        send(delete("/waitlist/" + withdrawnId), withdrawn, Map.of()).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("WITHDRAWN"));
         mvc.perform(get("/waitlist").header("Authorization", "Bearer " + patient))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(entryId));
@@ -349,13 +357,31 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         send(patch("/appointments/" + appointmentId + "/status"), owner, Map.of("status", "CANCELLED"))
                 .andExpect(status().isOk());
         mvc.perform(get("/waitlist").header("Authorization", "Bearer " + patient))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("NOTIFIED"))
-                .andExpect(jsonPath("$[0].notifiedAt").isNotEmpty());
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("OFFERED"))
+                .andExpect(jsonPath("$[0].notifiedAt").isNotEmpty())
+                .andExpect(jsonPath("$[0].offerExpiresAt").isNotEmpty());
+        mvc.perform(get("/waitlist").header("Authorization", "Bearer " + second))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(secondEntryId))
+                .andExpect(jsonPath("$[0].status").value("WAITING"));
         mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.type == 'WAITLIST_SLOT_AVAILABLE' && @.resourceId == " + entryId + ")]").isNotEmpty());
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + second))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.type == 'WAITLIST_SLOT_AVAILABLE')]").isEmpty());
+        JsonNode slotsDuringOffer = body(mvc.perform(get("/doctors/" + doctorId + "/slots")
+                .param("date", LocalDate.ofInstant(startsAt, ZoneId.of("UTC")).toString())
+                .header("Authorization", "Bearer " + second)).andExpect(status().isOk()));
+        org.junit.jupiter.api.Assertions.assertFalse(slotsDuringOffer.toString().contains(startsAt.toString()));
         mvc.perform(get("/appointments").header("Authorization", "Bearer " + patient))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        send(post("/appointments"), second, Map.of("doctorId", doctorId, "startsAt", startsAt.toString()))
+                .andExpect(status().isConflict());
+        body(send(post("/waitlist/" + entryId + "/accept"), patient, Map.of())
+                .andExpect(status().isOk()).andExpect(jsonPath("$.waitlistEntry.status").value("BOOKED")))
+                .get("appointmentId").asLong();
+        mvc.perform(get("/waitlist").header("Authorization", "Bearer " + second))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("CLOSED"));
         send(post("/waitlist"), second, Map.of("doctorId", doctorId, "startsAt", startsAt.toString()))
                 .andExpect(status().isConflict());
         mvc.perform(get("/notifications").header("Authorization", "Bearer " + owner))
@@ -364,7 +390,61 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         JsonNode availableSlots = body(mvc.perform(get("/doctors/" + doctorId + "/slots")
                         .param("date", LocalDate.ofInstant(startsAt, ZoneId.of("UTC")).toString())
                         .header("Authorization", "Bearer " + patient)).andExpect(status().isOk()));
-        org.junit.jupiter.api.Assertions.assertTrue(availableSlots.toString().contains(startsAt.toString()));
+        org.junit.jupiter.api.Assertions.assertFalse(availableSlots.toString().contains(startsAt.toString()));
+    }
+
+    @Test
+    void expiredWaitlistOfferAdvancesToNextPatient() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("waitlist-expiry-owner@example.com");
+        register("waitlist-expiry-first@example.com");
+        register("waitlist-expiry-second@example.com");
+        register("waitlist-expiry-third@example.com");
+        String owner = login("waitlist-expiry-owner@example.com", "patient-password-123");
+        String first = login("waitlist-expiry-first@example.com", "patient-password-123");
+        String second = login("waitlist-expiry-second@example.com", "patient-password-123");
+        String third = login("waitlist-expiry-third@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "waitlist-expiry-doctor@example.com", "password", "doctor-password-123",
+                "name", "Waitlist Expiry Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        allowAllWeek(login("waitlist-expiry-doctor@example.com", "doctor-password-123"));
+        Instant startsAt = LocalDate.now(ZoneId.of("UTC")).plusDays(2).atTime(10, 0)
+                .atZone(ZoneId.of("UTC")).toInstant();
+        long appointmentId = body(send(post("/appointments"), owner,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        long firstEntryId = body(send(post("/waitlist"), first,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        long secondEntryId = body(send(post("/waitlist"), second,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        long thirdEntryId = body(send(post("/waitlist"), third,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(patch("/appointments/" + appointmentId + "/status"), owner, Map.of("status", "CANCELLED"))
+                .andExpect(status().isOk());
+
+        jdbc.update("UPDATE appointment_waitlist SET offer_expires_at=? WHERE id=?",
+                java.sql.Timestamp.from(Instant.now().minusSeconds(1)), firstEntryId);
+        appointmentWaitlist.dispatchExpiredOffers();
+
+        mvc.perform(get("/waitlist").header("Authorization", "Bearer " + first))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("EXPIRED"));
+        mvc.perform(get("/waitlist").header("Authorization", "Bearer " + second))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(secondEntryId))
+                .andExpect(jsonPath("$[0].status").value("OFFERED"))
+                .andExpect(jsonPath("$[0].offerExpiresAt").isNotEmpty());
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + second))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.type == 'WAITLIST_SLOT_AVAILABLE' && @.resourceId == " + secondEntryId + ")]").isNotEmpty());
+        send(post("/waitlist/" + firstEntryId + "/accept"), first, Map.of()).andExpect(status().isConflict());
+        send(delete("/waitlist/" + secondEntryId), second, Map.of())
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("WITHDRAWN"));
+        mvc.perform(get("/waitlist").header("Authorization", "Bearer " + third))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(thirdEntryId))
+                .andExpect(jsonPath("$[0].status").value("OFFERED"));
     }
 
     @Test
@@ -393,7 +473,8 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 Map.of("startsAt", newStartsAt.toString())).andExpect(status().isOk());
         mvc.perform(get("/waitlist").header("Authorization", "Bearer " + patient))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(entryId))
-                .andExpect(jsonPath("$[0].status").value("NOTIFIED"));
+                .andExpect(jsonPath("$[0].status").value("OFFERED"))
+                .andExpect(jsonPath("$[0].offerExpiresAt").isNotEmpty());
         mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.type == 'WAITLIST_SLOT_AVAILABLE' && @.resourceId == " + entryId + ")]").isNotEmpty());

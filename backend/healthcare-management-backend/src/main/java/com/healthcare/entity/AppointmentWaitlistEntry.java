@@ -11,7 +11,7 @@ import org.hibernate.type.SqlTypes;
                columnNames = {"patient_id", "doctor_id", "starts_at"}),
        indexes = @Index(name = "idx_waitlist_slot_status", columnList = "doctor_id,starts_at,status"))
 public class AppointmentWaitlistEntry {
-    public enum Status { WAITING, NOTIFIED, WITHDRAWN }
+    public enum Status { WAITING, NOTIFIED, OFFERED, BOOKED, EXPIRED, CLOSED, WITHDRAWN }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -39,6 +39,9 @@ public class AppointmentWaitlistEntry {
     @Column(name = "notified_at")
     private Instant notifiedAt;
 
+    @Column(name = "offer_expires_at")
+    private Instant offerExpiresAt;
+
     protected AppointmentWaitlistEntry() { }
 
     public AppointmentWaitlistEntry(UserAccount patient, Doctor doctor, Instant startsAt) {
@@ -56,19 +59,38 @@ public class AppointmentWaitlistEntry {
     public Status getStatus() { return status; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getNotifiedAt() { return notifiedAt; }
+    public Instant getOfferExpiresAt() { return offerExpiresAt; }
 
     public void rejoin() {
         status = Status.WAITING;
         createdAt = Instant.now();
         notifiedAt = null;
+        offerExpiresAt = null;
     }
 
-    public void notifySlotAvailable(Instant now) {
-        status = Status.NOTIFIED;
+    public void offerSlot(Instant now, Instant expiresAt) {
+        status = Status.OFFERED;
         notifiedAt = now;
+        offerExpiresAt = expiresAt;
+    }
+
+    public void markBooked() {
+        status = Status.BOOKED;
+        offerExpiresAt = null;
+    }
+
+    public void expireOffer() {
+        status = Status.EXPIRED;
+        offerExpiresAt = null;
+    }
+
+    public void close() {
+        status = Status.CLOSED;
+        offerExpiresAt = null;
     }
 
     public void withdraw() {
         status = Status.WITHDRAWN;
+        offerExpiresAt = null;
     }
 }

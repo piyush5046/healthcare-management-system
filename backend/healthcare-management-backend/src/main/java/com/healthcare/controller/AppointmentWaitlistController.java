@@ -2,6 +2,7 @@ package com.healthcare.controller;
 
 import com.healthcare.service.AppointmentWaitlistService;
 import com.healthcare.service.AppointmentWaitlistService.EntryResponse;
+import com.healthcare.service.AppointmentWaitlistService.ClaimResponse;
 import com.healthcare.service.AppointmentWaitlistService.JoinRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -41,5 +42,10 @@ public class AppointmentWaitlistController {
     @DeleteMapping("/{id}")
     public EntryResponse withdraw(@PathVariable Long id, Authentication auth) {
         return waitlist.withdraw((Long) auth.getPrincipal(), id);
+    }
+
+    @PostMapping("/{id}/accept")
+    public ClaimResponse accept(@PathVariable Long id, Authentication auth) {
+        return waitlist.accept((Long) auth.getPrincipal(), id);
     }
 }
