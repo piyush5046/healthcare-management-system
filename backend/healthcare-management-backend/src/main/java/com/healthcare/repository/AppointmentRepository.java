@@ -26,6 +26,11 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
     @Query("select a.doctor.id from Appointment a where a.id = :id and a.doctor.user.id = :userId")
     Optional<Long> findDoctorIdForDoctor(@Param("id") Long id, @Param("userId") Long userId);
 
+    @Query("select a from Appointment a where a.doctor.user.id = :userId and a.checkedInAt is not null " +
+            "and a.status in :statuses order by a.checkedInAt, a.startsAt, a.id")
+    List<Appointment> findWaitingRoom(@Param("userId") Long userId,
+                                      @Param("statuses") Collection<Appointment.Status> statuses);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from Appointment a where a.id = :id")
     Optional<Appointment> findByIdForUpdate(@Param("id") Long id);

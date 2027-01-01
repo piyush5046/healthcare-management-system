@@ -20,6 +20,8 @@ incorrect.
 - Patient booking, rescheduling and cancellation, confirmed-visit rescheduling
   requests, rescheduling history, doctor confirmation, completion and no-show
   tracking, and appointment-scoped demo notes and prescriptions.
+- Patient check-in from 30 minutes before through 30 minutes after a visit starts,
+  with a doctor waiting room ordered by arrival and an in-progress visit state.
 - Doctor-managed weekly availability in an IANA time zone, date-specific time off, and a
   patient-facing list of open 30-minute slots.
 - Time-off conflict review and in-app notices for affected patients.
@@ -134,9 +136,9 @@ and time-off dates; existing appointments remain at their UTC instants.
 Overlapping time-off blocks combine;
 all blocks affecting a slot must be removed to reopen it. Adding time off or
 removing hours does not cancel existing appointments. Before confirming time
-off, doctors review upcoming scheduled and confirmed appointments in the
-requested interval. Confirming sends each affected patient an in-app notice;
-it does not cancel or reschedule the appointment. If conflicts change during
+off, doctors review upcoming scheduled, confirmed and in-progress visits in the
+requested interval. Confirming sends each affected patient an in-app notice; it
+does not cancel or reschedule the appointment. If conflicts change during
 review, the doctor must review again. Weekly schedule edits do not send these
 notices. Patients can reschedule their own scheduled (not confirmed) visits to
 another available future slot with the same doctor. The appointment is moved
@@ -341,7 +343,14 @@ API endpoints (base URL `http://localhost:8080/api`):
   Successful access is audited without recording those values. Use synthetic
   data only.
 - `GET /appointments`: patients see their own, doctors see theirs, and admins
-  see all.
+  see all. Responses include `checkedInAt` when the patient has checked in.
+- `POST /appointments/{id}/check-in`: owning patient only; check in to a scheduled
+  or confirmed visit from 30 minutes before through 30 minutes after its start.
+  Repeated check-in requests are idempotent. The assigned doctor receives an
+  in-app notice, and the check-in is recorded in the appointment activity.
+- `GET /appointments/waiting-room`: assigned doctor only; returns checked-in
+  scheduled and confirmed visits, ordered by arrival time and then scheduled
+  start time.
 - `GET /appointments/{id}/review`: patient only; returns that patient's review
   and any doctor response, or no content if no review exists.
 - `POST /appointments/{id}/review`: patient only; submits one 1-to-5-star
@@ -378,24 +387,26 @@ API endpoints (base URL `http://localhost:8080/api`):
   decline and withdrawal leave the appointment unchanged. Pending requests are
   automatically marked `CLOSED` when the appointment is cancelled or completed.
   - `GET /appointments/{id}/activity`: the appointment's patient and assigned
-    doctor only. Returns recorded booking, status, rescheduling and reschedule
-    request events in chronological order, with the actor, role and timestamp.
-    Successful reschedules include the previous and new times. This is a
-    workflow summary, not a complete audit log; earlier events not captured by
-    existing event records cannot be reconstructed.
+    doctor only. Returns recorded booking, check-in, visit-state, status,
+    rescheduling and reschedule-request events in chronological order, with the
+    actor, role and timestamp. Successful reschedules include the previous and
+    new times. This is a workflow summary, not a complete audit log; earlier
+    events not captured by existing event records cannot be reconstructed.
   - `PATCH /appointments/{id}/status`: body `{"status":"CONFIRMED"}`. A doctor
-    can confirm a scheduled appointment or complete a confirmed appointment;
+    can confirm a scheduled appointment, start a checked-in visit with
+    `IN_PROGRESS`, or complete a confirmed or in-progress appointment;
     either participant can cancel a scheduled or confirmed appointment. Only the
-    assigned doctor can mark a scheduled or confirmed appointment `NO_SHOW`, and
-    only once its scheduled start time has passed. A no-show is a terminal
-    workflow outcome and closes any pending reschedule request.
+    assigned doctor can mark a scheduled or confirmed appointment `NO_SHOW`,
+    only once its scheduled start time has passed and the patient has not checked
+    in. A no-show is a terminal workflow outcome and closes any pending
+    reschedule request.
 - `POST /appointments/{id}/prescriptions`: the assigned doctor can add a
-  synthetic prescription after confirmation; body
+  synthetic prescription after confirmation or while the visit is in progress; body
   `{"medication":"Demo medication","dosage":"Demo dosage","instructions":"Synthetic example"}`.
 - `GET /appointments/{id}/prescriptions`: available to the appointment's
   patient and assigned doctor only.
-- `POST /appointments/{id}/notes`: assigned doctor only after confirmation;
-  body `{"content":"Synthetic example"}`.
+- `POST /appointments/{id}/notes`: assigned doctor only after confirmation or
+  while the visit is in progress; body `{"content":"Synthetic example"}`.
 - `GET /appointments/{id}/notes`: available to the appointment's patient and
   assigned doctor only.
 - `POST /invoices`: admin only, for a completed appointment, with body

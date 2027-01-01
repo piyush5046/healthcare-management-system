@@ -1,9 +1,9 @@
 import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, inject, OnInit, signal } from '@angular/core';
+import { Component, inject, OnDestroy, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
-import { firstValueFrom, forkJoin } from 'rxjs';
+import { firstValueFrom, forkJoin, of } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { dateInTimezone, formatLocalSlot, localDate, localSlots, localTimeZone } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
@@ -13,15 +13,29 @@ import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorRevi
   imports: [CommonModule, FormsModule],
   template: `
     <div class="page-heading"><div><div class="eyebrow">YOUR VISITS</div><h1>Appointments</h1><p>{{ auth.account()?.role === 'DOCTOR' && viewMode === 'calendar' ? 'Calendar times use your doctor time zone: ' + calendarTimezone() + '.' : 'Visit times use your device time zone: ' + localTimeZone() + '.' }}</p></div><span class="count-pill">{{ displayedCount() }} of {{ appointments().length }} appointments</span></div>
+    @if (auth.account()?.role === 'PATIENT') { <p class="muted">Check-in opens 30 minutes before your appointment and remains available for 30 minutes after it starts.</p> }
     @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
     @if (success()) { <div class="notice success" role="status">{{ success() }}</div> }
     <div class="appointment-layout"><section class="card"><div class="card-header"><div><div class="eyebrow">SCHEDULE</div><h2>All appointments</h2></div><div class="actions"><button class="button subtle" type="button" (click)="load()" [disabled]="loading()">Refresh</button>@if (auth.account()?.role === 'DOCTOR') { <button class="button subtle" type="button" (click)="setViewMode('list')" [attr.aria-pressed]="viewMode === 'list'">List</button><button class="button subtle" type="button" (click)="setViewMode('calendar')" [attr.aria-pressed]="viewMode === 'calendar'">Calendar</button> }</div></div>
+      @if (auth.account()?.role === 'DOCTOR') {
+        <div class="detail-section waiting-room" aria-labelledby="waiting-room-heading">
+          <div class="card-header"><div><div class="eyebrow">WAITING ROOM</div><h2 id="waiting-room-heading">Checked-in patients</h2></div><span class="count-pill">{{ waitingRoom().length }} waiting</span></div>
+          @if (loading()) { <div class="loading">Loading waiting room…</div> }
+          @else if (waitingRoom().length === 0) { <p class="muted">No patients are checked in.</p> }
+          @else {
+            @for (appointment of waitingRoom(); track appointment.id) {
+              <div class="detail-item"><strong>Patient #{{ appointment.patientId }} · Appointment #{{ appointment.id }}</strong><p>{{ formatLocalSlot(appointment.startsAt) }}@if (appointment.checkedInAt) { · Checked in {{ appointment.checkedInAt | date:'shortTime' }} }</p><button class="button secondary" type="button" (click)="changeStatus(appointment, 'IN_PROGRESS')" [disabled]="busy()">Start visit</button></div>
+            }
+          }
+        </div>
+      }
       <div class="form-grid">
         <label>Status
           <select name="appointmentStatusFilter" [(ngModel)]="statusFilter">
             <option value="">All statuses</option>
             <option value="SCHEDULED">Scheduled</option>
             <option value="CONFIRMED">Confirmed</option>
+            <option value="IN_PROGRESS">In progress</option>
             <option value="COMPLETED">Completed</option>
             <option value="CANCELLED">Cancelled</option>
             <option value="NO_SHOW">No-show</option>
@@ -44,7 +58,7 @@ import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorRevi
                 <button type="button" [ngClass]="'calendar-event ' + appointment.status.toLowerCase()" (click)="open(appointment)" [attr.aria-label]="calendarEventLabel(appointment)">
                   <span class="calendar-event-time">{{ formatLocalSlot(appointment.startsAt, calendarTimezone()) }}</span>
                   <strong>Patient #{{ appointment.patientId }}</strong>
-                  <span class="badge" [class]="appointment.status.toLowerCase()">{{ appointment.status === 'NO_SHOW' ? 'No-show' : appointment.status }}</span>
+                  <span class="badge" [class]="appointment.status.toLowerCase()">{{ statusLabel(appointment.status) }}</span>
                 </button>
               }
             </section>
@@ -55,13 +69,15 @@ import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorRevi
       @else if (visibleAppointments().length === 0) { <div class="empty"><strong>No matching appointments</strong><p>Try changing or clearing the status and date filters.</p></div> }
       @else { @for (appointment of visibleAppointments(); track appointment.id) {
         <div class="appointment-row" [class.selected]="selected()?.id === appointment.id">
-          <div class="appointment-title"><div class="list-avatar">✚</div><div class="row-main"><strong>{{ doctorName(appointment.doctorId) }}</strong><small>Appointment #{{ appointment.id }} · Patient #{{ appointment.patientId }}</small></div><span class="badge" [class]="appointment.status.toLowerCase()">{{ appointment.status }}</span></div>
+          <div class="appointment-title"><div class="list-avatar">✚</div><div class="row-main"><strong>{{ doctorName(appointment.doctorId) }}</strong><small>Appointment #{{ appointment.id }} · Patient #{{ appointment.patientId }}</small></div><span class="badge" [class]="appointment.status.toLowerCase()">{{ statusLabel(appointment.status) }}</span></div>
           <div class="appointment-meta">{{ formatLocalSlot(appointment.startsAt) }}</div>
           <div class="actions">
+            @if (appointment.checkedInAt) { <span class="badge confirmed">Checked in</span> }
+            @if (auth.account()?.role === 'PATIENT' && !appointment.checkedInAt && (appointment.status === 'SCHEDULED' || appointment.status === 'CONFIRMED') && canCheckIn(appointment)) { <button type="button" class="button secondary" (click)="checkIn(appointment)" [disabled]="busy()">Check in</button> }
             @if (auth.account()?.role !== 'ADMIN') { <button type="button" class="button subtle" (click)="open(appointment)" [disabled]="detailsLoading() || busy()">View details</button> }
             @if (auth.account()?.role === 'PATIENT' && appointment.status === 'SCHEDULED') { <button type="button" class="button secondary" (click)="startReschedule(appointment)" [disabled]="busy()">Reschedule</button> }
             @if (auth.account()?.role === 'DOCTOR' && appointment.status === 'SCHEDULED') { <button type="button" class="button secondary" (click)="changeStatus(appointment, 'CONFIRMED')" [disabled]="busy()">Confirm</button> }
-            @if (auth.account()?.role === 'DOCTOR' && appointment.status === 'CONFIRMED') { <button type="button" class="button secondary" (click)="changeStatus(appointment, 'COMPLETED')" [disabled]="busy()">Complete</button> }
+            @if (auth.account()?.role === 'DOCTOR' && (appointment.status === 'CONFIRMED' || appointment.status === 'IN_PROGRESS')) { <button type="button" class="button secondary" (click)="changeStatus(appointment, 'COMPLETED')" [disabled]="busy()">Complete</button> }
             @if (auth.account()?.role === 'DOCTOR' && (appointment.status === 'SCHEDULED' || appointment.status === 'CONFIRMED') && canMarkNoShow(appointment)) { <button type="button" class="button secondary" (click)="changeStatus(appointment, 'NO_SHOW')" [disabled]="busy()">Mark no-show</button> }
             @if (auth.account()?.role !== 'ADMIN' && (appointment.status === 'SCHEDULED' || appointment.status === 'CONFIRMED')) { <button type="button" class="button subtle danger-text" (click)="changeStatus(appointment, 'CANCELLED')" [disabled]="busy()">Cancel visit</button> }
           </div>
@@ -142,7 +158,7 @@ import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorRevi
         }
         <div class="detail-section"><h3>Notes</h3>@if (notes().length === 0) { <p class="muted">No notes yet.</p> } @for (note of notes(); track note.id) { <div class="detail-item"><p>{{ note.content }}</p><small>{{ note.createdAt | date:'medium' }}</small></div> }</div>
         <div class="detail-section"><h3>Prescriptions</h3>@if (prescriptions().length === 0) { <p class="muted">No prescriptions yet.</p> } @for (prescription of prescriptions(); track prescription.id) { <div class="detail-item"><strong>{{ prescription.medication }}</strong><p>{{ prescription.dosage }} · {{ prescription.instructions }}</p></div> }</div>
-        @if (auth.account()?.role === 'DOCTOR' && (appointment.status === 'CONFIRMED' || appointment.status === 'COMPLETED')) {
+        @if (auth.account()?.role === 'DOCTOR' && (appointment.status === 'CONFIRMED' || appointment.status === 'IN_PROGRESS' || appointment.status === 'COMPLETED')) {
           <div class="detail-section"><h3>Add a note</h3><form #noteForm="ngForm" (ngSubmit)="addNote(appointment)" class="form-stack"><label>Note<textarea name="content" required maxlength="2000" rows="3" [(ngModel)]="note" placeholder="Synthetic demo note"></textarea></label><button class="button secondary" type="submit" [disabled]="noteForm.invalid || busy()">Add note</button></form></div>
           <div class="detail-section"><h3>Add a prescription</h3><form #prescriptionForm="ngForm" (ngSubmit)="addPrescription(appointment)" class="form-stack"><label>Medication<input name="medication" required maxlength="200" [(ngModel)]="prescription.medication"></label><label>Dosage<input name="dosage" required maxlength="200" [(ngModel)]="prescription.dosage"></label><label>Instructions<textarea name="instructions" required maxlength="1000" rows="2" [(ngModel)]="prescription.instructions"></textarea></label><button class="button secondary" type="submit" [disabled]="prescriptionForm.invalid || busy()">Add prescription</button></form></div>
         }
@@ -159,7 +175,7 @@ import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorRevi
     </div>
   `,
 })
-export class AppointmentsPage implements OnInit {
+export class AppointmentsPage implements OnInit, OnDestroy {
   protected readonly auth = inject(AuthService);
   private readonly api = inject(ApiService);
   private readonly route = inject(ActivatedRoute);
@@ -195,6 +211,8 @@ export class AppointmentsPage implements OnInit {
   protected readonly reviewSubmitting = signal(false);
   protected readonly reviewError = signal('');
   protected readonly loading = signal(true);
+  protected readonly waitingRoom = signal<Appointment[]>([]);
+  protected readonly clock = signal(Date.now());
   protected readonly detailsLoading = signal(false);
   protected readonly detailsReady = signal(false);
   protected readonly busy = signal(false);
@@ -209,6 +227,7 @@ export class AppointmentsPage implements OnInit {
   private activityRequest = 0;
   private requestsRequest = 0;
   private reviewRequest = 0;
+  private checkInTimer: ReturnType<typeof setInterval> | undefined;
   protected rescheduleDate = '';
   protected rescheduleStartsAt = '';
   protected note = '';
@@ -216,7 +235,13 @@ export class AppointmentsPage implements OnInit {
   protected reviewRating = 5;
   protected reviewComment = '';
 
-  ngOnInit(): void { void this.initialize(); }
+  ngOnInit(): void {
+    this.checkInTimer = setInterval(() => this.clock.set(Date.now()), 30_000);
+    void this.initialize();
+  }
+  ngOnDestroy(): void {
+    if (this.checkInTimer !== undefined) clearInterval(this.checkInTimer);
+  }
   private async initialize(): Promise<void> {
     await this.load();
     const rawId = this.route.snapshot.queryParamMap.get('appointmentId');
@@ -231,6 +256,17 @@ export class AppointmentsPage implements OnInit {
     await this.open(appointment);
   }
   protected doctorName(id: number): string { return this.doctors().find(d => d.id === id)?.name ?? `Doctor #${id}`; }
+  protected statusLabel(status: AppointmentStatus): string {
+    return status === 'IN_PROGRESS' ? 'In progress' : status === 'NO_SHOW' ? 'No-show' : status;
+  }
+  protected canCheckIn(appointment: Appointment): boolean {
+    const startsAt = new Date(appointment.startsAt).getTime();
+    const now = this.clock();
+    const windowMs = 30 * 60 * 1000;
+    return !appointment.checkedInAt
+      && (appointment.status === 'SCHEDULED' || appointment.status === 'CONFIRMED')
+      && Number.isFinite(startsAt) && startsAt - windowMs <= now && startsAt + windowMs >= now;
+  }
   protected visibleAppointments(): Appointment[] {
     if (this.invalidDateRange()) return [];
     return this.appointments().filter(appointment => {
@@ -344,9 +380,12 @@ export class AppointmentsPage implements OnInit {
       const data = await firstValueFrom(forkJoin({
         appointments: this.api.get<Appointment[]>('/appointments'),
         doctors: this.api.get<Doctor[]>('/doctors'),
+        waitingRoom: this.auth.account()?.role === 'DOCTOR'
+          ? this.api.get<Appointment[]>('/appointments/waiting-room') : of([] as Appointment[]),
       }));
       this.appointments.set(data.appointments.sort((a, b) => b.startsAt.localeCompare(a.startsAt)));
       this.doctors.set(data.doctors);
+      this.waitingRoom.set(data.waitingRoom);
       const selectedId = this.selected()?.id;
       if (selectedId) {
         const selected = data.appointments.find(a => a.id === selectedId);
@@ -471,6 +510,8 @@ export class AppointmentsPage implements OnInit {
     const labels: Record<string, string> = {
       APPOINTMENT_BOOKED: 'Appointment booked',
       APPOINTMENT_CONFIRMED: 'Appointment confirmed',
+      APPOINTMENT_CHECKED_IN: 'Patient checked in',
+      APPOINTMENT_IN_PROGRESS: 'Visit started',
       APPOINTMENT_CANCELLED: 'Appointment cancelled',
       APPOINTMENT_COMPLETED: 'Appointment completed',
       APPOINTMENT_NO_SHOW: 'Marked as no-show',
@@ -616,6 +657,19 @@ export class AppointmentsPage implements OnInit {
       if (this.selected()?.id === appointment.id) await this.loadRequests(appointment.id);
     } finally { this.busy.set(false); }
   }
+  protected async checkIn(appointment: Appointment): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    this.success.set('');
+    try {
+      const updated = await firstValueFrom(this.api.post<Appointment>(
+        `/appointments/${appointment.id}/check-in`, {}));
+      this.appointments.update(items => items.map(item => item.id === updated.id ? updated : item));
+      if (this.selected()?.id === updated.id) this.selected.set(updated);
+      this.success.set('You are checked in. Your doctor has been notified.');
+    } catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
+  }
   protected async changeStatus(appointment: Appointment, status: AppointmentStatus): Promise<void> {
     if (status === 'CANCELLED' && !window.confirm('Cancel this demo appointment?')) return;
     this.busy.set(true);
@@ -625,12 +679,13 @@ export class AppointmentsPage implements OnInit {
       await firstValueFrom(this.api.patch<Appointment>(`/appointments/${appointment.id}/status`, { status }));
       await this.load();
       if (this.selected()?.id === appointment.id) await this.loadRequests(appointment.id);
-      this.success.set(status === 'NO_SHOW' ? 'Appointment marked as no-show.' : `Appointment ${status.toLowerCase()}.`);
+      this.success.set(status === 'IN_PROGRESS' ? 'Visit started.'
+        : status === 'NO_SHOW' ? 'Appointment marked as no-show.' : `Appointment ${status.toLowerCase()}.`);
     } catch (error: unknown) { this.error.set(errorMessage(error)); }
     finally { this.busy.set(false); }
   }
   protected canMarkNoShow(appointment: Appointment): boolean {
-    return new Date(appointment.startsAt).getTime() <= Date.now();
+    return !appointment.checkedInAt && new Date(appointment.startsAt).getTime() <= this.clock();
   }
   protected async addNote(appointment: Appointment): Promise<void> {
     this.busy.set(true);

@@ -189,8 +189,60 @@ describe('appointment rescheduling', () => {
     fixture.detectChanges();
 
     expect(api.patch).toHaveBeenCalledWith('/appointments/1/status', { status: 'NO_SHOW' });
-    expect(root.textContent).toContain('NO_SHOW');
+    expect(root.textContent).toContain('No-show');
     expect(root.textContent).toContain('Appointment marked as no-show.');
+  });
+
+  it('lets a patient check in during the check-in window', async () => {
+    vi.setSystemTime(new Date('2090-01-02T08:45:00Z'));
+    const appointment = { ...original, startsAt: '2090-01-02T09:00:00Z' };
+    api.get.mockImplementation((path: string) => path === '/appointments'
+      ? of([appointment])
+      : path === '/doctors' ? of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]) : of([]));
+    api.post.mockReturnValue(of({ ...appointment, checkedInAt: '2090-01-02T08:45:00Z' }));
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Check in')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.post).toHaveBeenCalledWith('/appointments/1/check-in', {});
+    expect(root.textContent).toContain('Checked in');
+    expect(root.textContent).toContain('Your doctor has been notified.');
+  });
+
+  it('shows a doctor waiting room and starts only checked-in visits', async () => {
+    auth.account.mockReturnValue({ id: 3, role: 'DOCTOR' });
+    const waiting = { ...original, status: 'CONFIRMED', checkedInAt: '2090-01-02T08:45:00Z' };
+    let status = 'CONFIRMED';
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([{ ...waiting, status }]);
+      if (path === '/appointments/waiting-room') return of(status === 'IN_PROGRESS' ? [] : [{ ...waiting, status }]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
+      return of([]);
+    });
+    api.patch.mockImplementation((_path: string, body: { status: string }) => {
+      status = body.status;
+      return of({ ...waiting, status });
+    });
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.textContent).toContain('1 waiting');
+    expect(root.textContent).toContain('Patient #2');
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Start visit')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.patch).toHaveBeenCalledWith('/appointments/1/status', { status: 'IN_PROGRESS' });
+    expect(root.textContent).toContain('Visit started.');
+    expect(root.textContent).toContain('In progress');
+    expect(root.textContent).toContain('No patients are checked in.');
   });
 
   it('filters appointments by status and inclusive local date range, and clears filters', async () => {
@@ -198,6 +250,7 @@ describe('appointment rescheduling', () => {
       { ...original, id: 11, startsAt: new Date(2090, 0, 1, 12).toISOString(), status: 'NO_SHOW' },
       { ...original, id: 12, startsAt: new Date(2090, 0, 2, 12).toISOString(), status: 'SCHEDULED' },
       { ...original, id: 13, startsAt: new Date(2090, 0, 3, 12).toISOString(), status: 'CANCELLED' },
+      { ...original, id: 14, startsAt: new Date(2090, 0, 2, 13).toISOString(), status: 'IN_PROGRESS' },
     ];
     api.get.mockImplementation((path: string) => {
       if (path === '/appointments') return of(records);
@@ -221,16 +274,17 @@ describe('appointment rescheduling', () => {
     through.dispatchEvent(new Event('input'));
     fixture.detectChanges();
 
-    expect(root.textContent).toContain('1 of 3 appointments');
-    expect(root.textContent).toContain('NO_SHOW');
+    expect(root.textContent).toContain('1 of 4 appointments');
+    expect(root.textContent).toContain('No-show');
     expect(root.textContent).not.toContain('Appointment #12');
     expect(root.textContent).not.toContain('Appointment #13');
+    expect(root.textContent).not.toContain('Appointment #14');
 
     const clear = Array.from(root.querySelectorAll('button'))
       .find(button => button.textContent?.trim() === 'Clear filters')!;
     clear.click();
     fixture.detectChanges();
-    expect(root.textContent).toContain('3 of 3 appointments');
+    expect(root.textContent).toContain('4 of 4 appointments');
   });
 
   it('shows doctor appointments in a timezone-aware week calendar with day navigation', async () => {

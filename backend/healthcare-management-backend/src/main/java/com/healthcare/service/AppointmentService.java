@@ -12,6 +12,7 @@ import com.healthcare.repository.AppointmentRescheduleRequestRepository;
 import com.healthcare.repository.DoctorRepository;
 import com.healthcare.repository.UserAccountRepository;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.http.HttpStatus;
@@ -25,6 +26,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class AppointmentService {
+    private static final long CHECK_IN_WINDOW_SECONDS = 30 * 60L;
+
     private final AppointmentRepository appointments;
     private final AppointmentRescheduleRepository reschedules;
     private final AppointmentRescheduleRequestRepository requests;
@@ -60,10 +63,11 @@ public class AppointmentService {
     }
 
     public record AppointmentResponse(Long id, Long patientId, Long doctorId, Instant startsAt,
-                                      Appointment.Status status) {
+                                      Instant checkedInAt, Appointment.Status status) {
         static AppointmentResponse from(Appointment appointment) {
             return new AppointmentResponse(appointment.getId(), appointment.getPatient().getId(),
-                    appointment.getDoctor().getId(), appointment.getStartsAt(), appointment.getStatus());
+                    appointment.getDoctor().getId(), appointment.getStartsAt(), appointment.getCheckedInAt(),
+                    appointment.getStatus());
         }
     }
 
@@ -99,6 +103,47 @@ public class AppointmentService {
         emails.sendBookingConfirmation(patient, appointment.getId(), startsAt);
         emails.sendBookingConfirmation(doctor.getUser(), appointment.getId(), startsAt);
         return AppointmentResponse.from(appointment);
+    }
+
+    @Transactional(propagation = Propagation.NEVER)
+    public AppointmentResponse checkIn(Long id, Long patientId) {
+        Long doctorId = appointments.findDoctorIdForPatient(id, patientId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        return transactions.execute(status -> {
+            doctors.findByIdForUpdate(doctorId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+            Appointment appointment = appointments.findByIdForUpdate(id)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+            if (!appointment.getPatient().getId().equals(patientId)
+                    || !appointment.getDoctor().getId().equals(doctorId)) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+            }
+            if (appointment.getCheckedInAt() != null) {
+                return AppointmentResponse.from(appointment);
+            }
+            if (appointment.getStatus() != Appointment.Status.SCHEDULED
+                    && appointment.getStatus() != Appointment.Status.CONFIRMED) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "This appointment cannot be checked in");
+            }
+            Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+            if (now.isBefore(appointment.getStartsAt().minusSeconds(CHECK_IN_WINDOW_SECONDS))
+                    || now.isAfter(appointment.getStartsAt().plusSeconds(CHECK_IN_WINDOW_SECONDS))) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Check-in is available from 30 minutes before until 30 minutes after the appointment start");
+            }
+            appointment.checkIn(now);
+            audit.record(patientId, "APPOINTMENT_CHECKED_IN", "APPOINTMENT", id);
+            notifications.send(appointment.getDoctor().getUser().getId(),
+                    Notification.Type.APPOINTMENT_STATUS_CHANGED, id);
+            return AppointmentResponse.from(appointment);
+        });
+    }
+
+    @Transactional(readOnly = true)
+    public List<AppointmentResponse> waitingRoom(Long doctorUserId) {
+        return appointments.findWaitingRoom(doctorUserId,
+                        List.of(Appointment.Status.SCHEDULED, Appointment.Status.CONFIRMED))
+                .stream().map(AppointmentResponse::from).toList();
     }
 
     @Transactional(propagation = Propagation.NEVER)
@@ -307,8 +352,14 @@ public class AppointmentService {
                 && (current == Appointment.Status.SCHEDULED || current == Appointment.Status.CONFIRMED);
         valid = valid || doctor && ((current == Appointment.Status.SCHEDULED && next == Appointment.Status.CONFIRMED)
                 || (current == Appointment.Status.CONFIRMED && next == Appointment.Status.COMPLETED));
+        valid = valid || doctor && next == Appointment.Status.IN_PROGRESS
+                && appointment.getCheckedInAt() != null
+                && (current == Appointment.Status.SCHEDULED || current == Appointment.Status.CONFIRMED);
+        valid = valid || doctor && current == Appointment.Status.IN_PROGRESS
+                && next == Appointment.Status.COMPLETED;
         valid = valid || doctor && next == Appointment.Status.NO_SHOW
                 && (current == Appointment.Status.SCHEDULED || current == Appointment.Status.CONFIRMED)
+                && appointment.getCheckedInAt() == null
                 && !appointment.getStartsAt().isAfter(Instant.now());
         if (!valid) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Invalid status transition");
@@ -317,7 +368,8 @@ public class AppointmentService {
         if (next == Appointment.Status.CANCELLED) {
             waitlist.notifySlotAvailable(appointment.getDoctor().getId(), appointment.getStartsAt());
         }
-        if (next == Appointment.Status.CANCELLED || next == Appointment.Status.COMPLETED
+        if (next == Appointment.Status.CANCELLED || next == Appointment.Status.IN_PROGRESS
+                || next == Appointment.Status.COMPLETED
                 || next == Appointment.Status.NO_SHOW) {
             requests.findByAppointmentIdAndStatus(id, AppointmentRescheduleRequest.Status.PENDING).ifPresent(request -> {
                 request.resolve(AppointmentRescheduleRequest.Status.CLOSED);
