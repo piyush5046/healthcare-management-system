@@ -13,6 +13,7 @@ import com.healthcare.repository.DoctorRepository;
 import com.healthcare.repository.UserAccountRepository;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
@@ -258,14 +259,28 @@ public class AppointmentService {
         return result.stream().map(AppointmentResponse::from).toList();
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NEVER)
     public AppointmentResponse changeStatus(Long id, Appointment.Status next, Authentication auth) {
+        Long userId = (Long) auth.getPrincipal();
+        Optional<Long> doctorIdForPatient = hasRole(auth, "PATIENT")
+                ? appointments.findDoctorIdForPatient(id, userId) : Optional.empty();
+        Long doctorId = doctorIdForPatient.or(() -> hasRole(auth, "DOCTOR")
+                ? appointments.findDoctorIdForDoctor(id, userId) : Optional.empty())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        return transactions.execute(status -> {
+            doctors.findByIdForUpdate(doctorId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+            return changeStatusLocked(id, doctorId, next, auth);
+        });
+    }
+
+    private AppointmentResponse changeStatusLocked(Long id, Long doctorId, Appointment.Status next, Authentication auth) {
         Appointment appointment = appointments.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         Long userId = (Long) auth.getPrincipal();
         boolean patient = hasRole(auth, "PATIENT") && appointment.getPatient().getId().equals(userId);
         boolean doctor = hasRole(auth, "DOCTOR") && appointment.getDoctor().getUser().getId().equals(userId);
-        if (!patient && !doctor) {
+        if ((!patient && !doctor) || !appointment.getDoctor().getId().equals(doctorId)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
         Appointment.Status current = appointment.getStatus();
