@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
+import { formatLocalSlot, localDate, localSlots, localTimeZone } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
 import { Appointment, Doctor } from '../core/models';
 
@@ -19,13 +20,13 @@ import { Appointment, Doctor } from '../core/models';
     @if (auth.account()?.role === 'PATIENT') {
       <section class="card"><div class="eyebrow">MAKE AN APPOINTMENT</div><h2>Book a visit</h2><p class="muted">Choose a doctor and an available 30-minute slot.</p><form #bookingForm="ngForm" (ngSubmit)="book()" class="form-stack">
         <label>Doctor<select name="doctor" required [ngModel]="doctorId" (ngModelChange)="select($event)" [disabled]="busy()"><option [ngValue]="null" disabled>Select a doctor</option>@for (doctor of doctors(); track doctor.id) { <option [ngValue]="doctor.id">{{ doctor.name }} · {{ doctor.specialization }}</option> }</select></label>
-        <label>Date (UTC)<input name="date" type="date" required [(ngModel)]="date" (ngModelChange)="loadSlots()" [disabled]="busy()"></label>
+        <label>Local date<input name="date" type="date" required [(ngModel)]="date" (ngModelChange)="loadSlots()" [disabled]="busy()"></label>
         @if (slotsLoading()) { <div class="loading">Loading available slots…</div> } @else if (doctorId && date) {
           @if (slotsLoaded() && slots().length === 0) { <p class="muted">No available slots for this date.</p> }
           @if (!slotsLoaded()) { <button class="button secondary" type="button" (click)="loadSlots()">Retry loading slots</button> }
-          @if (slots().length) { <label>Available time (UTC)<select name="startsAt" required [(ngModel)]="startsAt" [disabled]="busy()"><option value="" disabled>Select a time</option>@for (slot of slots(); track slot) { <option [value]="slot">{{ slot | date:'EEE, MMM d, y, HH:mm':'UTC' }} UTC</option> }</select></label> }
+          @if (slots().length) { <label>Available local time<select name="startsAt" required [(ngModel)]="startsAt" [disabled]="busy()"><option value="" disabled>Select a time</option>@for (slot of slots(); track slot) { <option [value]="slot">{{ formatLocalSlot(slot) }}</option> }</select></label> }
         }
-        <small class="form-help">Dates and appointment times are shown in UTC. Availability may change before booking.</small>
+        <small class="form-help">Your device time zone: {{ localTimeZone() }}. Each time includes its UTC offset. Availability may change before booking.</small>
         <button class="button primary wide" [disabled]="bookingForm.invalid || !startsAt || slotsLoading() || busy()" type="submit">{{ busy() ? 'Booking…' : 'Book appointment' }} <span>→</span></button>
       </form></section>
     }
@@ -51,9 +52,11 @@ export class DoctorsPage implements OnInit {
   protected readonly slots = signal<string[]>([]);
   protected readonly slotsLoading = signal(false);
   protected readonly slotsLoaded = signal(false);
+  protected readonly localTimeZone = localTimeZone;
+  protected readonly formatLocalSlot = formatLocalSlot;
   private slotRequest = 0;
   protected doctorId: number | null = null;
-  protected date = new Date().toISOString().slice(0, 10);
+  protected date = localDate(new Date());
   protected startsAt = '';
   protected newDoctor = { name: '', specialization: '', email: '', password: '' };
 
@@ -81,13 +84,13 @@ export class DoctorsPage implements OnInit {
     if (!doctorId || !date) { this.slotsLoading.set(false); return; }
     this.slotsLoading.set(true);
     try {
-      const slots = await firstValueFrom(this.api.get<string[]>(`/doctors/${doctorId}/slots?date=${encodeURIComponent(date)}`));
+      const slots = await firstValueFrom(localSlots(this.api, doctorId, date));
       if (request === this.slotRequest) {
         this.slots.set(slots);
         this.slotsLoaded.set(true);
       }
     } catch (error: unknown) {
-      if (request === this.slotRequest) this.error.set(errorMessage(error));
+      if (request === this.slotRequest) this.error.set(error instanceof RangeError ? 'Please choose a valid local date.' : errorMessage(error));
     } finally {
       if (request === this.slotRequest) this.slotsLoading.set(false);
     }

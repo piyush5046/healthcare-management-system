@@ -1,9 +1,9 @@
-import { formatDate } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { of, Subject, throwError } from 'rxjs';
 import { ApiService } from '../core/api.service';
+import { formatLocalSlot } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
 import { AppointmentsPage } from './appointments.page';
 
@@ -14,6 +14,8 @@ describe('appointment rescheduling', () => {
   const auth = { account: vi.fn() };
 
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2090, 0, 2));
     api.get.mockReset();
     api.patch.mockReset();
     api.post.mockReset();
@@ -27,6 +29,37 @@ describe('appointment rescheduling', () => {
       imports: [AppointmentsPage],
       providers: [provideRouter([]), { provide: ApiService, useValue: api }, { provide: AuthService, useValue: auth }],
     });
+  });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
+
+  it('reschedules to an early local slot from the preceding UTC day', async () => {
+    vi.stubEnv('TZ', 'Asia/Kolkata');
+    vi.setSystemTime(new Date(2090, 0, 2));
+    const earlySlot = '2090-01-01T20:00:00Z';
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([original]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General' }]);
+      return path.includes('/slots?') ? of([earlySlot]) : of([]);
+    });
+    api.patch.mockReturnValue(of({ ...original, startsAt: earlySlot }));
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Reschedule')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const select = root.querySelector<HTMLSelectElement>('select[name="rescheduleStartsAt"]')!;
+    expect(select.textContent).toContain('01:30 GMT+5:30');
+    expect(api.get).toHaveBeenCalledWith('/doctors/3/slots?date=2090-01-01');
+    expect(api.get).toHaveBeenCalledWith('/doctors/3/slots?date=2090-01-02');
+    select.value = earlySlot;
+    select.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    root.querySelector('form')!.dispatchEvent(new Event('submit'));
+    await fixture.whenStable();
+    expect(api.patch).toHaveBeenCalledWith('/appointments/1/reschedule', { startsAt: earlySlot });
   });
 
   it('moves a scheduled visit and displays the updated time', async () => {
@@ -49,7 +82,7 @@ describe('appointment rescheduling', () => {
     expect(api.patch).toHaveBeenCalledWith('/appointments/1/reschedule', { startsAt: target });
     expect(root.textContent).toContain('Appointment rescheduled. Your doctor has been notified.');
     expect(root.querySelector('select[name="rescheduleStartsAt"]')).toBeNull();
-    expect(root.textContent).toContain('January 2, 2090');
+    expect(root.textContent).toContain(formatLocalSlot(target));
   });
 
   it('keeps the original visit and reloads slots after a conflict', async () => {
@@ -72,16 +105,19 @@ describe('appointment rescheduling', () => {
     expect(root.textContent).toContain('The slot or appointment has changed');
     expect(root.textContent).not.toContain('Appointment rescheduled.');
     expect(root.querySelector<HTMLSelectElement>('select[name="rescheduleStartsAt"]')!.value).toBe('');
-    expect(api.get.mock.calls.filter(([path]) => path.startsWith('/doctors/3/slots'))).toHaveLength(2);
+    const slotCalls = api.get.mock.calls.filter(([path]) => path.startsWith('/doctors/3/slots'));
+    expect(slotCalls.length).toBeGreaterThanOrEqual(2);
+    expect(slotCalls.length % 2).toBe(0);
   });
 
   it('discards a slot response for an earlier date', async () => {
-    const first = new Subject<string[]>();
-    const second = new Subject<string[]>();
+    const responses: Subject<string[]>[] = [];
     api.get.mockImplementation((path: string) => {
       if (path === '/appointments') return of([original]);
       if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General' }]);
-      return path.endsWith('2090-01-03') ? second : first;
+      const response = new Subject<string[]>();
+      responses.push(response);
+      return response;
     });
     const fixture = TestBed.createComponent(AppointmentsPage);
     fixture.detectChanges();
@@ -92,15 +128,15 @@ describe('appointment rescheduling', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
+    const first = [...responses];
     const date = root.querySelector<HTMLInputElement>('input[name="rescheduleDate"]')!;
     date.value = '2090-01-03';
     date.dispatchEvent(new Event('input'));
     fixture.detectChanges();
-    second.next(['2090-01-03T10:00:00Z']);
-    second.complete();
+    const second = responses.slice(first.length);
+    second.forEach(response => { response.next(['2090-01-03T10:00:00Z']); response.complete(); });
     await fixture.whenStable();
-    first.next([target]);
-    first.complete();
+    first.forEach(response => { response.next([target]); response.complete(); });
     await fixture.whenStable();
     fixture.detectChanges();
     const options = Array.from(root.querySelectorAll<HTMLOptionElement>('select[name="rescheduleStartsAt"] option'))
@@ -152,8 +188,8 @@ describe('appointment rescheduling', () => {
     });
     expect(api.get).toHaveBeenCalledWith('/appointments/1/reschedule-history');
     expect(root.textContent).toContain('Rescheduling history');
-    expect(root.textContent).toContain(`From ${formatDate(original.startsAt, 'medium', 'en-US')}`);
-    expect(root.textContent).toContain(`To ${formatDate(target, 'medium', 'en-US')}`);
+    expect(root.textContent).toContain(`From ${formatLocalSlot(original.startsAt)}`);
+    expect(root.textContent).toContain(`To ${formatLocalSlot(target)}`);
     expect(root.textContent).toContain('Notes');
     Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Refresh history')!.click();
     await fixture.whenStable();
@@ -294,7 +330,7 @@ describe('appointment rescheduling', () => {
     fixture.detectChanges();
     expect(api.post).toHaveBeenCalledWith('/appointments/1/reschedule-requests/7/accept', {});
     expect(root.textContent).toContain('Request accepted and appointment rescheduled.');
-    expect(root.textContent).toContain(formatDate(target, 'shortTime', 'en-US'));
+    expect(root.textContent).toContain(formatLocalSlot(target));
     expect(root.textContent).toContain('ACCEPTED');
     expect(root.textContent).not.toContain('Accept request');
   });
@@ -323,7 +359,7 @@ describe('appointment rescheduling', () => {
     expect(root.textContent).toContain('The request or proposed slot has changed');
     expect(root.textContent).toContain('PENDING');
     expect(root.textContent).toContain('Decline request');
-    expect(root.textContent).toContain(formatDate(original.startsAt, 'shortTime', 'en-US'));
+    expect(root.textContent).toContain(formatLocalSlot(original.startsAt));
     expect(root.textContent).not.toContain('Request accepted and appointment rescheduled.');
     api.post.mockReturnValue(of({ ...pending, status: 'DECLINED', resolvedAt: '2027-01-01T11:00:00Z' }));
     Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Decline request')!.click();

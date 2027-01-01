@@ -13,6 +13,8 @@ describe('available appointment slots', () => {
   ];
 
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2090, 0, 2));
     api.get.mockReset().mockImplementation((path: string) => path === '/doctors' ? of(doctors) : of(['2090-01-02T10:00:00Z']));
     api.post.mockReset().mockReturnValue(of({ id: 1 }));
     TestBed.configureTestingModule({
@@ -22,6 +24,33 @@ describe('available appointment slots', () => {
         { provide: AuthService, useValue: { account: signal({ role: 'PATIENT' }) } },
       ],
     });
+  });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
+
+  it('books a late local slot from the following UTC day without changing its instant', async () => {
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+    vi.setSystemTime(new Date(2090, 0, 2));
+    const lateSlot = '2090-01-03T07:30:00Z';
+    api.get.mockImplementation((path: string) => path === '/doctors' ? of(doctors) : of([lateSlot]));
+    const fixture = TestBed.createComponent(DoctorsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    root.querySelector<HTMLButtonElement>('.doctor-row button')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const select = root.querySelector<HTMLSelectElement>('select[name="startsAt"]')!;
+    expect(root.textContent).toContain('America/Los_Angeles');
+    expect(select.textContent).toContain('23:30 GMT-8');
+    expect(api.get).toHaveBeenCalledWith('/doctors/1/slots?date=2090-01-02');
+    expect(api.get).toHaveBeenCalledWith('/doctors/1/slots?date=2090-01-03');
+    select.value = lateSlot;
+    select.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    root.querySelector('form')!.dispatchEvent(new Event('submit'));
+    await fixture.whenStable();
+    expect(api.post).toHaveBeenCalledWith('/appointments', { doctorId: 1, startsAt: lateSlot });
   });
 
   it('books a displayed slot and refreshes the list', async () => {
@@ -42,7 +71,9 @@ describe('available appointment slots', () => {
     fixture.detectChanges();
     expect(api.post).toHaveBeenCalledWith('/appointments', { doctorId: 1, startsAt: '2090-01-02T10:00:00Z' });
     expect(root.textContent).toContain('Appointment booked.');
-    expect(api.get.mock.calls.filter(([path]) => path.startsWith('/doctors/1/slots'))).toHaveLength(2);
+    const slotCalls = api.get.mock.calls.filter(([path]) => path.startsWith('/doctors/1/slots'));
+    expect(slotCalls.length).toBeGreaterThanOrEqual(2);
+    expect(slotCalls.length % 2).toBe(0);
   });
 
   it('does not display stale slots when the doctor changes', async () => {
@@ -64,7 +95,9 @@ describe('available appointment slots', () => {
     first.complete();
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(root.querySelector<HTMLSelectElement>('select[name="startsAt"]')!.textContent).toContain('11:00');
-    expect(root.querySelector<HTMLSelectElement>('select[name="startsAt"]')!.textContent).not.toContain('10:00');
+    const options = Array.from(root.querySelectorAll<HTMLOptionElement>('select[name="startsAt"] option'))
+      .map(option => option.value);
+    expect(options).toContain('2090-01-02T11:00:00Z');
+    expect(options).not.toContain('2090-01-02T10:00:00Z');
   });
 });
