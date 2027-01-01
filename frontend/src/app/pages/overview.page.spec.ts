@@ -36,6 +36,10 @@ describe('overview page', () => {
       ],
     });
   });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 
   it('shows admin appointment outcomes and doctor workload for a selected date range', async () => {
     const fixture = TestBed.createComponent(OverviewPage);
@@ -83,11 +87,60 @@ describe('overview page', () => {
     expect(root.textContent).toContain('The start date must be on or before the end date.');
     expect(Array.from(root.querySelectorAll('.admin-stat-grid .stat-card strong')).map(node => node.textContent?.trim()))
       .toEqual(['0', '0', '0', '0']);
+    expect(Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Export CSV')?.disabled)
+      .toBe(true);
 
     Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Clear dates')!.click();
     fixture.detectChanges();
     expect(Array.from(root.querySelectorAll('.admin-stat-grid .stat-card strong')).map(node => node.textContent?.trim()))
       .toEqual(['4', '1', '1', '1']);
+  });
+
+  it('downloads the filtered summary as formula-safe CSV without patient details', async () => {
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of(appointments);
+      if (path === '/doctors') return of([
+        { id: 1, name: '=HYPERLINK("x","open")', specialization: 'General', timezone: 'UTC' },
+        { id: 2, name: 'Dr. Sam', specialization: 'Cardiology', timezone: 'UTC' },
+      ]);
+      return of([]);
+    });
+    const fixture = TestBed.createComponent(OverviewPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const from = root.querySelector<HTMLInputElement>('input[name="adminFromDate"]')!;
+    const through = root.querySelector<HTMLInputElement>('input[name="adminThroughDate"]')!;
+    from.value = '2090-01-03';
+    from.dispatchEvent(new Event('input'));
+    through.value = '2090-01-03';
+    through.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    const createObjectURL = vi.fn((_blob: Blob) => 'blob:admin-report');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL });
+    let downloadName = '';
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloadName = this.download;
+    });
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Export CSV')!.click();
+
+    expect(downloadName).toBe('appointment-report-2090-01-03-2090-01-03.csv');
+    expect(createObjectURL).toHaveBeenCalledOnce();
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:admin-report');
+    const blob = createObjectURL.mock.calls[0][0];
+    expect(blob.type).toBe('text/csv;charset=utf-8');
+    const csv = await blob.text();
+    expect(csv).toContain('"From date","2090-01-03"');
+    expect(csv).toContain('"Total appointments","2"');
+    expect(csv).toContain('"Completed","1"');
+    expect(csv).toContain('"Cancelled","1"');
+    expect(csv).toContain('"No-shows","0"');
+    expect(csv).toContain('"\'=HYPERLINK(""x"",""open"")","1"');
+    expect(csv).not.toContain('patientId');
+    expect(csv).not.toContain('Patient #');
   });
 
   it('keeps the existing overview for non-admin users', async () => {

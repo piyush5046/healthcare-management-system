@@ -16,7 +16,7 @@ import { Appointment, Doctor, Notification } from '../core/models';
     @if (loading()) { <div class="loading">Loading your overview…</div> } @else {
       @if (auth.account()?.role === 'ADMIN') {
         <section class="card admin-report">
-          <div class="admin-report-heading"><div><div class="eyebrow">REPORTING PERIOD</div><h2>Appointment outcomes</h2></div><button class="button subtle" type="button" (click)="clearDateRange()" [disabled]="!fromDate && !throughDate">Clear dates</button></div>
+          <div class="admin-report-heading"><div><div class="eyebrow">REPORTING PERIOD</div><h2>Appointment outcomes</h2></div><div class="actions"><button class="button secondary" type="button" (click)="exportReport()" [disabled]="invalidDateRange()">Export CSV</button><button class="button subtle" type="button" (click)="clearDateRange()" [disabled]="!fromDate && !throughDate">Clear dates</button></div></div>
           <div class="admin-date-filters">
             <label>From date<input name="adminFromDate" type="date" [(ngModel)]="fromDate"></label>
             <label>Through date<input name="adminThroughDate" type="date" [(ngModel)]="throughDate"></label>
@@ -98,6 +98,43 @@ export class OverviewPage implements OnInit {
   protected clearDateRange(): void {
     this.fromDate = '';
     this.throughDate = '';
+  }
+  protected reportCsv(): string {
+    const metrics = this.metrics();
+    const rows: Array<Array<string | number>> = [
+      ['Report', 'Appointment operations'],
+      ['From date', this.fromDate || 'All dates'],
+      ['Through date', this.throughDate || 'All dates'],
+      [],
+      ['Metric', 'Appointments'],
+      ['Total appointments', metrics.total],
+      ['Completed', metrics.completed],
+      ['Cancelled', metrics.cancelled],
+      ['No-shows', metrics.noShows],
+      [],
+      ['Doctor', 'Appointments'],
+      ...this.workload().map(doctor => [doctor.name, doctor.count]),
+    ];
+    return rows.map(row => row.map(value => this.csvField(value)).join(',')).join('\r\n');
+  }
+  protected exportReport(): void {
+    const blob = new Blob(['\uFEFF', this.reportCsv()], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `appointment-report-${this.fromDate || 'all'}-${this.throughDate || 'all'}.csv`;
+    document.body.append(link);
+    try {
+      link.click();
+    } finally {
+      link.remove();
+      URL.revokeObjectURL(url);
+    }
+  }
+  private csvField(value: string | number): string {
+    const text = String(value);
+    const safeText = /^[\s\u0000-\u001f]*[=+\-@]/.test(text) ? `'${text}` : text;
+    return `"${safeText.replaceAll('"', '""')}"`;
   }
   protected async load(): Promise<void> {
     this.loading.set(true);
