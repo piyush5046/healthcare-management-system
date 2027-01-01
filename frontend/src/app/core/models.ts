@@ -119,6 +119,37 @@ export interface FollowUpTask {
   updatedAt: string;
   completedAt: string | null;
 }
+export interface UpcomingCareAppointment {
+  id: number;
+  doctorId: number;
+  doctorName: string;
+  startsAt: string;
+  status: AppointmentStatus;
+}
+export interface RecentLabResult {
+  id: number;
+  appointmentId: number;
+  testName: string;
+  result: string;
+  resultedAt: string;
+}
+export interface RecentVisitSummary {
+  appointmentId: number;
+  summary: string;
+  followUpInstructions: string;
+  followUpDate: string | null;
+  updatedAt: string;
+}
+export interface PatientCareOverview {
+  upcomingAppointments: UpcomingCareAppointment[];
+  recentResults: RecentLabResult[];
+  recentSummaries: RecentVisitSummary[];
+  openTasks: FollowUpTask[];
+}
+export interface DoctorFollowUpTask extends FollowUpTask {
+  patientId: number;
+  overdue: boolean;
+}
 export interface VisitSummary {
   appointmentId: number;
   summary: string;

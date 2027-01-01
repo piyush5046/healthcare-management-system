@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Collection;
 import java.util.Optional;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -15,6 +16,13 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
     boolean existsByDoctorIdAndStartsAtAndStatusNot(Long doctorId, Instant startsAt, Appointment.Status status);
     List<Appointment> findByPatientId(Long patientId);
     List<Appointment> findByDoctorUserId(Long userId);
+    @Query("select appointment from Appointment appointment join fetch appointment.doctor " +
+            "where appointment.patient.id = :patientId and appointment.startsAt >= :now " +
+            "and appointment.status in :statuses order by appointment.startsAt, appointment.id")
+    List<Appointment> findUpcomingForPatient(@Param("patientId") Long patientId,
+                                             @Param("now") Instant now,
+                                             @Param("statuses") Collection<Appointment.Status> statuses,
+                                             Pageable pageable);
     List<Appointment> findByDoctorIdAndStartsAtGreaterThanEqualAndStartsAtLessThanAndStatusNot(
             Long doctorId, Instant start, Instant end, Appointment.Status status);
     List<Appointment> findByStartsAtGreaterThanAndStartsAtLessThanEqualAndStatusIn(

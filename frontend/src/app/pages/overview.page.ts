@@ -2,16 +2,16 @@ import { CommonModule } from '@angular/common';
 import { Component, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { firstValueFrom, forkJoin } from 'rxjs';
+import { firstValueFrom, forkJoin, of } from 'rxjs';
 import { localDate } from '../core/appointment-slots';
 import { ApiService, errorMessage } from '../core/api.service';
 import { AuthService } from '../core/auth.service';
-import { Appointment, Doctor, Notification } from '../core/models';
+import { Appointment, Doctor, DoctorFollowUpTask, Notification, PatientCareOverview } from '../core/models';
 
 @Component({
   imports: [CommonModule, FormsModule, RouterLink],
   template: `
-    <div class="page-heading"><div><div class="eyebrow">{{ auth.account()?.role === 'ADMIN' ? 'ADMINISTRATION' : 'YOUR WORKSPACE' }}</div><h1>{{ auth.account()?.role === 'ADMIN' ? 'Operations overview' : 'Good to see you.' }}</h1><p>{{ auth.account()?.role === 'ADMIN' ? 'Appointment outcomes and doctor workload across your care workspace.' : 'Here’s what’s happening in your care workspace.' }}</p></div><a class="button secondary" routerLink="/appointments">{{ auth.account()?.role === 'ADMIN' ? 'Manage appointments' : 'View appointments' }} <span>→</span></a></div>
+    <div class="page-heading"><div><div class="eyebrow">{{ auth.account()?.role === 'ADMIN' ? 'ADMINISTRATION' : 'YOUR WORKSPACE' }}</div><h1>{{ auth.account()?.role === 'ADMIN' ? 'Operations overview' : auth.account()?.role === 'PATIENT' ? 'Your care overview' : 'Doctor workspace' }}</h1><p>{{ auth.account()?.role === 'ADMIN' ? 'Appointment outcomes and doctor workload across your care workspace.' : auth.account()?.role === 'PATIENT' ? 'Appointments, results, and follow-up actions in one place.' : 'Your schedule and patient follow-up tasks that need attention.' }}</p></div><a class="button secondary" routerLink="/appointments">{{ auth.account()?.role === 'ADMIN' ? 'Manage appointments' : 'View appointments' }} <span>→</span></a></div>
     @if (error()) { <div class="notice error" role="alert">{{ error() }} <button class="link-button" (click)="load()">Try again</button></div> }
     @if (loading()) { <div class="loading">Loading your overview…</div> } @else {
       @if (auth.account()?.role === 'ADMIN') {
@@ -44,6 +44,42 @@ import { Appointment, Doctor, Notification } from '../core/models';
           <article class="stat-card"><div class="stat-top"><span>DOCTORS</span><span class="stat-icon blue">✚</span></div><strong>{{ doctors().length }}</strong><small>Available in the directory</small></article>
           <article class="stat-card"><div class="stat-top"><span>NOTIFICATIONS</span><span class="stat-icon peach">◇</span></div><strong>{{ unread() }}</strong><small>Unread updates</small></article>
         </div>
+        @if (auth.account()?.role === 'PATIENT' && patientCare(); as care) {
+          <div class="overview-grid care-overview-grid">
+            <section class="card"><div class="card-header"><div><div class="eyebrow">COMING UP</div><h2>Upcoming appointments</h2></div><span class="count-pill">{{ care.upcomingAppointments.length }}</span></div>
+              @if (care.upcomingAppointments.length === 0) { <div class="empty"><strong>No upcoming appointments</strong><p>New visits will appear here once scheduled.</p><a class="text-link" routerLink="/doctors">Explore doctors →</a></div> }
+              @for (appointment of care.upcomingAppointments; track appointment.id) {
+                <div class="list-row"><div class="list-avatar">✚</div><div class="row-main"><strong>{{ appointment.doctorName }}</strong><small>{{ appointment.startsAt | date:'medium' }} · {{ appointment.status }}</small></div><a class="text-link" [routerLink]="['/appointments']" [queryParams]="{ appointmentId: appointment.id }">Visit →</a></div>
+              }
+            </section>
+            <section class="card"><div class="card-header"><div><div class="eyebrow">YOUR NEXT STEPS</div><h2>Open follow-up tasks</h2></div><span class="count-pill">{{ care.openTasks.length }}</span></div>
+              @if (care.openTasks.length === 0) { <div class="empty"><strong>No open tasks</strong><p>Tasks shared by your doctor will appear here.</p></div> }
+              @for (task of care.openTasks; track task.id) {
+                <div class="list-row"><div class="list-avatar">✓</div><div class="row-main"><strong>{{ task.title }}</strong><small>Due {{ task.dueDate | date:'mediumDate':'UTC' }} · {{ task.status === 'NEEDS_HELP' ? 'Needs help' : 'Open' }}</small></div><a class="text-link" [routerLink]="['/appointments']" [queryParams]="{ appointmentId: task.appointmentId }">Task →</a></div>
+              }
+            </section>
+            <section class="card"><div class="card-header"><div><div class="eyebrow">RECENT RESULTS</div><h2>Lab results</h2></div><span class="count-pill">{{ care.recentResults.length }}</span></div>
+              @if (care.recentResults.length === 0) { <div class="empty"><strong>No results shared yet</strong><p>Published results will appear here.</p></div> }
+              @for (result of care.recentResults; track result.id) {
+                <div class="detail-item"><strong>{{ result.testName }}</strong><small>{{ result.resultedAt | date:'medium' }}</small><p class="preserve-lines">{{ result.result }}</p><a class="text-link" [routerLink]="['/appointments']" [queryParams]="{ appointmentId: result.appointmentId }">View visit →</a></div>
+              }
+            </section>
+            <section class="card"><div class="card-header"><div><div class="eyebrow">VISIT NOTES</div><h2>Recent summaries</h2></div><span class="count-pill">{{ care.recentSummaries.length }}</span></div>
+              @if (care.recentSummaries.length === 0) { <div class="empty"><strong>No summaries shared yet</strong><p>Visit summaries will appear here after your doctor shares them.</p></div> }
+              @for (summary of care.recentSummaries; track summary.appointmentId) {
+                <div class="detail-item"><strong>{{ summary.updatedAt | date:'mediumDate' }}</strong><p class="preserve-lines">{{ summary.summary }}</p><a class="text-link" [routerLink]="['/appointments']" [queryParams]="{ appointmentId: summary.appointmentId }">View visit →</a></div>
+              }
+            </section>
+          </div>
+        }
+        @if (auth.account()?.role === 'DOCTOR') {
+          <section class="card doctor-task-queue"><div class="card-header"><div><div class="eyebrow">FOLLOW-UP QUEUE</div><h2>Needs attention</h2></div><span class="count-pill">{{ doctorTaskQueue().length }}</span></div>
+            @if (doctorTaskQueue().length === 0) { <div class="empty"><strong>No follow-up tasks need attention</strong><p>Tasks needing help or past their due date will appear here.</p></div> }
+            @for (task of doctorTaskQueue(); track task.id) {
+              <div class="list-row"><div class="list-avatar">!</div><div class="row-main"><strong>{{ task.title }}</strong><small>Patient #{{ task.patientId }} · Appointment #{{ task.appointmentId }} · Due {{ task.dueDate | date:'mediumDate':'UTC' }}</small>@if (task.description) { <small>{{ task.description }}</small> }</div><span class="badge" [class]="task.status.toLowerCase()">{{ task.status === 'NEEDS_HELP' ? 'Needs help' : 'Overdue' }}</span><a class="text-link" [routerLink]="['/appointments']" [queryParams]="{ appointmentId: task.appointmentId }">Review →</a></div>
+            }
+          </section>
+        }
         <div class="overview-grid"><section class="card"><div class="card-header"><div><div class="eyebrow">AT A GLANCE</div><h2>Recent appointments</h2></div><a class="text-link" routerLink="/appointments">View all →</a></div>
           @if (appointments().length === 0) { <div class="empty"><span class="empty-icon">▦</span><strong>No appointments yet</strong><p>Your appointments will appear here once they’re scheduled.</p>@if (auth.account()?.role === 'PATIENT') { <a class="text-link" routerLink="/doctors">Explore doctors →</a> }</div> }
           @for (appointment of appointments().slice(0, 5); track appointment.id) { <div class="list-row"><div class="list-avatar">✚</div><div class="row-main"><strong>Appointment #{{ appointment.id }}</strong><small>Doctor #{{ appointment.doctorId }} · {{ appointment.startsAt | date:'medium' }}</small></div><span class="badge" [class]="appointment.status.toLowerCase()">{{ appointment.status }}</span></div> }
@@ -59,6 +95,8 @@ export class OverviewPage implements OnInit {
   protected readonly appointments = signal<Appointment[]>([]);
   protected readonly doctors = signal<Doctor[]>([]);
   protected readonly unread = signal(0);
+  protected readonly patientCare = signal<PatientCareOverview | null>(null);
+  protected readonly doctorTaskQueue = signal<DoctorFollowUpTask[]>([]);
   protected readonly loading = signal(true);
   protected readonly error = signal('');
   protected fromDate = '';
@@ -144,10 +182,16 @@ export class OverviewPage implements OnInit {
         appointments: this.api.get<Appointment[]>('/appointments'),
         doctors: this.api.get<Doctor[]>('/doctors'),
         notifications: this.api.get<Notification[]>('/notifications'),
+        patientCare: this.auth.account()?.role === 'PATIENT'
+          ? this.api.get<PatientCareOverview>('/care-overview') : of(null),
+        doctorTaskQueue: this.auth.account()?.role === 'DOCTOR'
+          ? this.api.get<DoctorFollowUpTask[]>('/doctor/follow-up-task-queue') : of([] as DoctorFollowUpTask[]),
       }));
       this.appointments.set(data.appointments.sort((a, b) => b.startsAt.localeCompare(a.startsAt)));
       this.doctors.set(data.doctors);
       this.unread.set(data.notifications.filter(n => !n.readAt).length);
+      this.patientCare.set(data.patientCare);
+      this.doctorTaskQueue.set(data.doctorTaskQueue);
     } catch (error: unknown) {
       this.error.set(errorMessage(error));
     } finally {
