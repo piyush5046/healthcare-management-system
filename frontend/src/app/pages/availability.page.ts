@@ -4,13 +4,14 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
+import { formatLocalSlot } from '../core/appointment-slots';
 import { AvailabilitySchedule, AvailabilityWindow, DayOfWeek, DoctorTimeOff, TimeOffBlock, TimeOffConflict } from '../core/models';
 
 @Component({
   imports: [CommonModule, FormsModule],
   template: `
-    <div class="page-heading"><div><div class="eyebrow">YOUR SCHEDULE</div><h1>Availability</h1><p>Set recurring hours and date-specific time off.</p></div></div>
-    <div class="notice warning">All dates and hours are UTC. Each visit is 30 minutes. Changing availability or adding time off does not cancel existing appointments.</div>
+    <div class="page-heading"><div><div class="eyebrow">YOUR SCHEDULE</div><h1>Availability</h1><p>Set recurring hours and date-specific time off in your clinic’s time zone.</p></div></div>
+    <div class="notice warning">Each visit is 30 minutes. Changing availability or adding time off does not cancel existing appointments. Changing your time zone reinterprets saved hours and time-off dates; existing appointments stay at their UTC instants.</div>
     @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
     @if (success()) { <div class="notice success" role="status">{{ success() }}</div> }
     <section class="card">
@@ -18,12 +19,13 @@ import { AvailabilitySchedule, AvailabilityWindow, DayOfWeek, DoctorTimeOff, Tim
       @if (loading()) { <div class="loading">Loading availability…</div> } @else if (!loaded()) {
         <button class="button secondary" type="button" (click)="load()">Retry loading availability</button>
       } @else {
+        <label>Clinic time zone<select name="timezone" [(ngModel)]="timezone" [disabled]="busy()">@for (zone of timezones; track zone) { <option [value]="zone">{{ zone }}</option> }</select></label>
         @if (windows.length === 0) { <p class="muted">No available hours. Patients cannot book until you add and save hours.</p> }
         @for (window of windows; track $index; let i = $index) {
           <div class="availability-row">
             <label>Day<select [name]="'day' + i" [(ngModel)]="window.day" [disabled]="busy()">@for (day of days; track day) { <option [ngValue]="day">{{ day }}</option> }</select></label>
-            <label>From (UTC)<select [name]="'start' + i" [(ngModel)]="window.startMinute" [disabled]="busy()">@for (time of starts; track time) { <option [ngValue]="time">{{ displayTime(time) }}</option> }</select></label>
-            <label>Until (UTC)<select [name]="'end' + i" [(ngModel)]="window.endMinute" [disabled]="busy()">@for (time of ends; track time) { <option [ngValue]="time">{{ displayTime(time) }}</option> }</select></label>
+            <label>From ({{ timezone }})<select [name]="'start' + i" [(ngModel)]="window.startMinute" [disabled]="busy()">@for (time of starts; track time) { <option [ngValue]="time">{{ displayTime(time) }}</option> }</select></label>
+            <label>Until ({{ timezone }})<select [name]="'end' + i" [(ngModel)]="window.endMinute" [disabled]="busy()">@for (time of ends; track time) { <option [ngValue]="time">{{ displayTime(time) }}</option> }</select></label>
             <button type="button" class="button subtle danger-text" (click)="remove(i)" [disabled]="busy()" [attr.aria-label]="'Remove hours ' + (i + 1)">Remove</button>
           </div>
         }
@@ -32,7 +34,7 @@ import { AvailabilitySchedule, AvailabilityWindow, DayOfWeek, DoctorTimeOff, Tim
     </section>
     <section class="card time-off-card">
       <div class="card-header"><div><div class="eyebrow">DATE-SPECIFIC EXCEPTIONS</div><h2>Time off</h2></div></div>
-      <p class="muted">Block a full UTC day or a range of hours. Overlapping blocks combine; remove every overlapping block to reopen a slot.</p>
+      <p class="muted">Block a full {{ timezone }} day or a range of hours. During a fall-back transition, the block applies to both occurrences of a repeated local time. Overlapping blocks combine; remove every overlapping block to reopen a slot.</p>
       @if (blockError()) { <div class="notice error" role="alert">{{ blockError() }}</div> }
       @if (blockSuccess()) { <div class="notice success" role="status">{{ blockSuccess() }}</div> }
       @if (blocksLoading()) { <div class="loading">Loading time off…</div> } @else if (!blocksLoaded()) {
@@ -41,15 +43,15 @@ import { AvailabilitySchedule, AvailabilityWindow, DayOfWeek, DoctorTimeOff, Tim
         @if (blocks().length === 0) { <p class="muted">No time off added.</p> }
         @for (block of blocks(); track block.id) {
           <div class="list-row">
-            <div class="row-main"><strong>{{ block.date }} · {{ displayTime(block.startMinute) }}–{{ displayTime(block.endMinute) }} UTC</strong></div>
+            <div class="row-main"><strong>{{ block.date }} · {{ displayTime(block.startMinute) }}–{{ displayTime(block.endMinute) }} {{ timezone }}</strong></div>
             <button type="button" class="button subtle danger-text" (click)="removeBlock(block.id)" [disabled]="blockBusy()" [attr.aria-label]="'Remove time off ' + block.date + ' ' + displayTime(block.startMinute) + ' to ' + displayTime(block.endMinute)">Remove</button>
           </div>
         }
         <form #timeOffForm="ngForm" (ngSubmit)="reviewBlock()" class="form-stack">
           <div class="availability-row">
-            <label>Date (UTC)<input name="blockedDate" type="date" required [(ngModel)]="blockDate" (ngModelChange)="clearPreview()" [disabled]="blockBusy()"></label>
-            <label>From (UTC)<select name="blockedStart" [(ngModel)]="blockStart" (ngModelChange)="clearPreview()" [disabled]="blockBusy()">@for (time of starts; track time) { <option [ngValue]="time">{{ displayTime(time) }}</option> }</select></label>
-            <label>Until (UTC)<select name="blockedEnd" [(ngModel)]="blockEnd" (ngModelChange)="clearPreview()" [disabled]="blockBusy()">@for (time of ends; track time) { <option [ngValue]="time">{{ displayTime(time) }}</option> }</select></label>
+            <label>Date ({{ timezone }})<input name="blockedDate" type="date" required [(ngModel)]="blockDate" (ngModelChange)="clearPreview()" [disabled]="blockBusy()"></label>
+            <label>From ({{ timezone }})<select name="blockedStart" [(ngModel)]="blockStart" (ngModelChange)="clearPreview()" [disabled]="blockBusy()">@for (time of starts; track time) { <option [ngValue]="time">{{ displayTime(time) }}</option> }</select></label>
+            <label>Until ({{ timezone }})<select name="blockedEnd" [(ngModel)]="blockEnd" (ngModelChange)="clearPreview()" [disabled]="blockBusy()">@for (time of ends; track time) { <option [ngValue]="time">{{ displayTime(time) }}</option> }</select></label>
           </div>
           <button class="button secondary" type="submit" [disabled]="timeOffForm.invalid || blockBusy()">{{ blockBusy() ? 'Please wait…' : 'Review time off' }}</button>
           @if (preview(); as review) {
@@ -58,7 +60,7 @@ import { AvailabilitySchedule, AvailabilityWindow, DayOfWeek, DoctorTimeOff, Tim
               @if (review.conflicts.length === 0) { <p>No upcoming scheduled or confirmed appointments are affected.</p> }
               @else {
                 <p>These appointments will not be cancelled. Their patients will receive in-app notifications.</p>
-                <ul>@for (item of review.conflicts; track item.id) { <li>Appointment #{{ item.id }} · Patient #{{ item.patientId }} · {{ item.startsAt | date:'medium':'UTC' }} UTC · {{ item.status }}</li> }</ul>
+                <ul>@for (item of review.conflicts; track item.id) { <li>Appointment #{{ item.id }} · Patient #{{ item.patientId }} · {{ formatSlot(item.startsAt) }} · {{ item.status }}</li> }</ul>
               }
             </div>
             <button class="button primary" type="button" (click)="confirmBlock()" [disabled]="blockBusy()">Confirm time off</button>
@@ -71,6 +73,8 @@ import { AvailabilitySchedule, AvailabilityWindow, DayOfWeek, DoctorTimeOff, Tim
 export class AvailabilityPage implements OnInit {
   private readonly api = inject(ApiService);
   protected readonly days: DayOfWeek[] = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
+  protected readonly timezones = ['UTC', ...Intl.supportedValuesOf('timeZone').filter(zone => zone !== 'UTC')].sort();
+  protected readonly formatSlot = (slot: string): string => formatLocalSlot(slot, this.timezone);
   protected readonly starts = Array.from({ length: 48 }, (_, index) => index * 30);
   protected readonly ends = this.starts.map(time => time + 30);
   protected readonly loading = signal(true);
@@ -86,6 +90,7 @@ export class AvailabilityPage implements OnInit {
   protected readonly blockSuccess = signal('');
   protected readonly preview = signal<{ block: TimeOffBlock; conflicts: TimeOffConflict[] } | null>(null);
   protected windows: AvailabilityWindow[] = [];
+  protected timezone = 'UTC';
   protected blockDate = '';
   protected blockStart = 0;
   protected blockEnd = 1440;
@@ -95,7 +100,10 @@ export class AvailabilityPage implements OnInit {
     this.loading.set(true);
     this.error.set('');
     try {
-      this.windows = (await firstValueFrom(this.api.get<AvailabilitySchedule>('/doctors/me/availability'))).windows;
+      const schedule = await firstValueFrom(this.api.get<AvailabilitySchedule>('/doctors/me/availability'));
+      this.windows = schedule.windows;
+      this.timezone = schedule.timezone;
+      if (!this.timezones.includes(schedule.timezone)) this.timezones.push(schedule.timezone);
       this.loaded.set(true);
     }
     catch (error: unknown) { this.error.set(errorMessage(error)); }
@@ -117,7 +125,11 @@ export class AvailabilityPage implements OnInit {
     }
     this.busy.set(true);
     try {
-      this.windows = (await firstValueFrom(this.api.put<AvailabilitySchedule>('/doctors/me/availability', { windows: sorted }))).windows;
+      const schedule = await firstValueFrom(this.api.put<AvailabilitySchedule>('/doctors/me/availability', {
+        timezone: this.timezone, windows: sorted,
+      }));
+      this.windows = schedule.windows;
+      this.timezone = schedule.timezone;
       this.success.set('Availability saved.');
     } catch (error: unknown) { this.error.set(errorMessage(error)); }
     finally { this.busy.set(false); }

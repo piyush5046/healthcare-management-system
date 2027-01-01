@@ -18,6 +18,8 @@ import com.healthcare.repository.UserAccountRepository;
 import com.healthcare.service.AppointmentService;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -252,6 +254,75 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         mvc.perform(get("/doctors/" + doctorId + "/slots").param("date", date.toString())
                         .header("Authorization", "Bearer " + patient))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2));
+    }
+
+    @Test
+    void doctorTimezoneControlsSlotsBookingAndDaylightSavingTimeOff() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("timezone-patient@example.com");
+        String patient = login("timezone-patient@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "timezone-doctor@example.com", "password", "doctor-password-123",
+                "name", "Timezone Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("timezone-doctor@example.com", "doctor-password-123");
+        Map<String, Object> sundayHours = Map.of("timezone", "America/New_York", "windows", List.of(
+                Map.of("day", "SUNDAY", "startMinute", 0, "endMinute", 240)));
+        send(put("/doctors/me/availability"), doctor, sundayHours).andExpect(status().isOk())
+                .andExpect(jsonPath("$.timezone").value("America/New_York"));
+        send(put("/doctors/me/availability"), doctor, Map.of("timezone", "Not/A_Zone", "windows", List.of()))
+                .andExpect(status().isBadRequest());
+        send(put("/doctors/me/availability"), doctor, Map.of("windows", List.of()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.timezone").value("America/New_York"));
+        send(put("/doctors/me/availability"), doctor, sundayHours).andExpect(status().isOk());
+        mvc.perform(get("/doctors").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.id == " + doctorId + ")].timezone")
+                        .value(org.hamcrest.Matchers.contains("America/New_York")));
+
+        LocalDate springForward = LocalDate.of(2030, 3, 10);
+        mvc.perform(get("/doctors/" + doctorId + "/slots").param("date", springForward.toString())
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(6))
+                .andExpect(jsonPath("$[2]").value("2030-03-10T06:00:00Z"))
+                .andExpect(jsonPath("$[3]").value("2030-03-10T06:30:00Z"))
+                .andExpect(jsonPath("$[4]").value("2030-03-10T07:00:00Z"));
+
+        LocalDate fallBack = LocalDate.of(2030, 11, 3);
+        mvc.perform(get("/doctors/" + doctorId + "/slots").param("date", fallBack.toString())
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(10))
+                .andExpect(jsonPath("$[2]").value("2030-11-03T05:00:00Z"))
+                .andExpect(jsonPath("$[3]").value("2030-11-03T05:30:00Z"))
+                .andExpect(jsonPath("$[4]").value("2030-11-03T06:00:00Z"))
+                .andExpect(jsonPath("$[5]").value("2030-11-03T06:30:00Z"));
+        long firstFoldAppointment = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", "2030-11-03T05:00:00Z"))
+                .andExpect(status().isCreated())).get("id").asLong();
+        Map<String, Object> repeatedHour = Map.of("date", fallBack.toString(), "startMinute", 60, "endMinute", 90);
+        mvc.perform(post("/doctors/me/time-off/preview").header("Authorization", "Bearer " + doctor)
+                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(repeatedHour)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(firstFoldAppointment));
+        confirmTimeOff(doctor, repeatedHour, List.of(ack(firstFoldAppointment,
+                Instant.parse("2030-11-03T05:00:00Z"), "SCHEDULED"))).andExpect(status().isCreated());
+        mvc.perform(get("/doctors/" + doctorId + "/slots").param("date", fallBack.toString())
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(8))
+                .andExpect(jsonPath("$[2]").value("2030-11-03T05:30:00Z"))
+                .andExpect(jsonPath("$[3]").value("2030-11-03T06:30:00Z"));
+
+        ZoneId kathmandu = ZoneId.of("Asia/Kathmandu");
+        LocalDate localDate = LocalDate.now(kathmandu).plusDays(2);
+        Map<String, Object> quarterHourOffsetHours = Map.of("timezone", "Asia/Kathmandu", "windows", List.of(
+                Map.of("day", localDate.getDayOfWeek().name(), "startMinute", 540, "endMinute", 600)));
+        send(put("/doctors/me/availability"), doctor, quarterHourOffsetHours).andExpect(status().isOk());
+        mvc.perform(get("/doctors/" + doctorId + "/slots").param("date", localDate.toString())
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0]").value(localDate.atTime(9, 0).atZone(kathmandu).toInstant().toString()));
+        send(post("/appointments"), patient, Map.of("doctorId", doctorId,
+                "startsAt", localDate.atTime(9, 0).atZone(kathmandu).toInstant().toString()))
+                .andExpect(status().isCreated());
     }
 
     @Test

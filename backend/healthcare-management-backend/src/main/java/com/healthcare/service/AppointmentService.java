@@ -223,8 +223,8 @@ public class AppointmentService {
 
     private void validateSlot(Instant startsAt) {
         if (!startsAt.isAfter(Instant.now()) || !startsAt.isBefore(Instant.parse("9999-01-01T00:00:00Z"))
-                || startsAt.getEpochSecond() % 1800 != 0 || startsAt.getNano() != 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use a future 30-minute UTC slot");
+                || startsAt.getEpochSecond() % 60 != 0 || startsAt.getNano() != 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use a future 30-minute slot in the doctor's time zone");
         }
     }
 

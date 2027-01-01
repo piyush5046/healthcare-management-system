@@ -1,7 +1,7 @@
 # Project status
 
 Early development. The backend supports patient registration and profiles,
-doctor account provisioning, weekly UTC availability, date-specific time off and
+doctor account provisioning, doctor-time-zone weekly availability and time off,
 conflict review with patient in-app notices,
 appointments with patient rescheduling, confirmed-visit rescheduling requests and
 recorded rescheduling history, synthetic notes and prescriptions,

@@ -4,6 +4,7 @@ import com.healthcare.entity.Appointment;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.List;
+import java.util.Collection;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -39,4 +40,17 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
     List<Appointment> findConflictsForUpdate(@Param("doctorId") Long doctorId, @Param("start") Instant start,
                                              @Param("end") Instant end, @Param("now") Instant now,
                                              @Param("statuses") List<Appointment.Status> statuses);
+
+    @Query("select a from Appointment a where a.doctor.id = :doctorId and a.startsAt in :startsAt " +
+            "and a.startsAt > :now and a.status in :statuses order by a.id")
+    List<Appointment> findConflictsAtSlots(@Param("doctorId") Long doctorId, @Param("startsAt") Collection<Instant> startsAt,
+                                           @Param("now") Instant now, @Param("statuses") List<Appointment.Status> statuses);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from Appointment a where a.doctor.id = :doctorId and a.startsAt in :startsAt " +
+            "and a.startsAt > :now and a.status in :statuses order by a.id")
+    List<Appointment> findConflictsAtSlotsForUpdate(@Param("doctorId") Long doctorId,
+                                                    @Param("startsAt") Collection<Instant> startsAt,
+                                                    @Param("now") Instant now,
+                                                    @Param("statuses") List<Appointment.Status> statuses);
 }

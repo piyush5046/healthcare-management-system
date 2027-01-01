@@ -12,14 +12,26 @@ export function localTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
-export function formatLocalSlot(slot: string): string {
+export function formatLocalSlot(slot: string, timezone = localTimeZone()): string {
   return new Intl.DateTimeFormat('en-US', {
     weekday: 'short', year: 'numeric', month: 'short', day: 'numeric',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'shortOffset',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'shortOffset', timeZone: timezone,
   }).format(new Date(slot));
 }
 
-export function localSlots(api: ApiService, doctorId: number, date: string): Observable<string[]> {
+function dateInTimezone(instant: Date, timezone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(instant);
+  const value = (type: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === type)?.value;
+  const year = value('year');
+  const month = value('month');
+  const day = value('day');
+  if (!year || !month || !day) throw new Error('Unable to determine doctor-local date');
+  return `${year.padStart(4, '0')}-${month}-${day}`;
+}
+
+export function localSlots(api: ApiService, doctorId: number, date: string, doctorTimezone: string): Observable<string[]> {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   if (!match) throw new RangeError('Invalid local date');
   const year = Number(match[1]);
@@ -31,12 +43,17 @@ export function localSlots(api: ApiService, doctorId: number, date: string): Obs
     throw new RangeError('Invalid local date');
   }
 
+  const firstDate = dateInTimezone(start, doctorTimezone);
+  const lastDate = dateInTimezone(end, doctorTimezone);
+  const [firstYear, firstMonth, firstDay] = firstDate.split('-').map(Number);
+  const [lastYear, lastMonth, lastDay] = lastDate.split('-').map(Number);
   const dates: string[] = [];
-  const utcDay = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate()));
-  while (utcDay.getTime() < end.getTime()) {
-    if (utcDay.getUTCFullYear() > 9998) throw new RangeError('Local date is out of range');
-    dates.push(utcDay.toISOString().slice(0, 10));
-    utcDay.setUTCDate(utcDay.getUTCDate() + 1);
+  const currentDate = new Date(Date.UTC(firstYear, firstMonth - 1, firstDay));
+  const last = Date.UTC(lastYear, lastMonth - 1, lastDay);
+  while (currentDate.getTime() <= last) {
+    if (currentDate.getUTCFullYear() > 9998) throw new RangeError('Local date is out of range');
+    dates.push(currentDate.toISOString().slice(0, 10));
+    currentDate.setUTCDate(currentDate.getUTCDate() + 1);
   }
   return forkJoin(dates.map(utcDate =>
     api.get<string[]>(`/doctors/${doctorId}/slots?date=${encodeURIComponent(utcDate)}`),

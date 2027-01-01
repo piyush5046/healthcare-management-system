@@ -19,6 +19,9 @@ public class Doctor {
     @Column(nullable = false, length = 120)
     private String specialization;
 
+    @Column(name = "timezone_id", nullable = false, length = 64)
+    private String timezone = "UTC";
+
     protected Doctor() { }
 
     public Doctor(UserAccount user, String name, String specialization) {
@@ -31,4 +34,6 @@ public class Doctor {
     public UserAccount getUser() { return user; }
     public String getName() { return name; }
     public String getSpecialization() { return specialization; }
+    public String getTimezone() { return timezone; }
+    public void setTimezone(String timezone) { this.timezone = timezone; }
 }
