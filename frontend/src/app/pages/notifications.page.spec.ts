@@ -43,6 +43,11 @@ describe('notifications page', () => {
       { id: 4, type: 'VISIT_SUMMARY_AVAILABLE', resourceId: 10, createdAt: '2030-01-04T10:00:00Z', readAt: null },
       { id: 5, type: 'VISIT_FOLLOW_UP_REMINDER', resourceId: 11, createdAt: '2030-01-05T10:00:00Z', readAt: null },
       { id: 6, type: 'LAB_RESULT_AVAILABLE', resourceId: 12, createdAt: '2030-01-06T10:00:00Z', readAt: null },
+      { id: 7, type: 'FOLLOW_UP_TASK_ASSIGNED', resourceId: 13, createdAt: '2030-01-07T10:00:00Z', readAt: null },
+      { id: 8, type: 'FOLLOW_UP_TASK_DUE', resourceId: 14, createdAt: '2030-01-08T10:00:00Z', readAt: null },
+      { id: 9, type: 'FOLLOW_UP_TASK_COMPLETED', resourceId: 15, createdAt: '2030-01-09T10:00:00Z', readAt: null },
+      { id: 10, type: 'FOLLOW_UP_TASK_HELP_REQUESTED', resourceId: 16, createdAt: '2030-01-10T10:00:00Z', readAt: null },
+      { id: 11, type: 'FOLLOW_UP_TASK_REOPENED', resourceId: 17, createdAt: '2030-01-11T10:00:00Z', readAt: null },
     ]));
     const fixture = TestBed.createComponent(NotificationsPage);
     fixture.detectChanges();
@@ -56,8 +61,14 @@ describe('notifications page', () => {
     expect(root.textContent).toContain('Your visit summary is available or updated');
     expect(root.textContent).toContain('Your follow-up date is today');
     expect(root.textContent).toContain('A lab result is available or updated');
+    expect(root.textContent).toContain('A new follow-up task was added for you');
+    expect(root.textContent).toContain('An open follow-up task is due');
+    expect(root.textContent).toContain('Your patient completed a follow-up task');
+    expect(root.textContent).toContain('Your patient requested help with a follow-up task');
+    expect(root.textContent).toContain('A follow-up task was reopened');
     expect(Array.from(root.querySelectorAll('a')).map(link => link.textContent?.trim()))
       .toEqual(['View appointment', 'View appointment', 'View rescheduling history',
-        'View visit summary', 'View follow-up plan', 'View lab result']);
+        'View visit summary', 'View follow-up plan', 'View lab result', 'View follow-up tasks',
+        'View follow-up tasks', 'View follow-up tasks', 'View follow-up tasks', 'View follow-up tasks']);
   });
 });

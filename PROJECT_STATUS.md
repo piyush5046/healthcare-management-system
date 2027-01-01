@@ -5,7 +5,7 @@ doctor account provisioning, doctor-time-zone weekly availability and time off,
 conflict review with patient in-app notices,
 appointments with patient rescheduling, confirmed-visit rescheduling requests,
 no-show tracking, recorded rescheduling history and an appointment activity
-timeline, synthetic notes, prescriptions and lab orders/results,
+timeline, synthetic notes, prescriptions, lab orders/results and follow-up tasks,
 manual demo invoices, configurable appointment reminders, patient waitlists with
 sequential timed offers, in-app notifications and selected audit events. An
 Angular frontend provides role-specific demo workflows. See
