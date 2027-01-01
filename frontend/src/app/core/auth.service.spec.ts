@@ -81,6 +81,22 @@ describe('demo authentication', () => {
     await reset;
   });
 
+  it('requests email verification and redeems a verification token without authentication', async () => {
+    const request = auth.requestEmailVerification('demo@example.test');
+    const verificationRequest = http.expectOne('/api/auth/email-verification-requests');
+    expect(verificationRequest.request.body).toEqual({ email: 'demo@example.test' });
+    expect(verificationRequest.request.headers.has('Authorization')).toBe(false);
+    verificationRequest.flush({ message: 'If an unverified account exists for that email, verification instructions will be sent.' });
+    await request;
+
+    const verification = auth.verifyEmail('single-use-token');
+    const completion = http.expectOne('/api/auth/email-verifications');
+    expect(completion.request.body).toEqual({ token: 'single-use-token' });
+    expect(completion.request.headers.has('Authorization')).toBe(false);
+    completion.flush(null);
+    await verification;
+  });
+
   it('attaches credentials only to local API calls and clears expired sessions', async () => {
     await signIn();
     const client = TestBed.inject(HttpClient);

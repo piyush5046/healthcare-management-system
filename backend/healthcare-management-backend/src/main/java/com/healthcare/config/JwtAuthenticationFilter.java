@@ -26,7 +26,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest request) {
         return "POST".equals(request.getMethod())
                 && (request.getRequestURI().endsWith("/auth/password-reset-requests")
-                || request.getRequestURI().endsWith("/auth/password-resets"));
+                || request.getRequestURI().endsWith("/auth/password-resets")
+                || request.getRequestURI().endsWith("/auth/email-verification-requests")
+                || request.getRequestURI().endsWith("/auth/email-verifications"));
     }
 
     @Override
