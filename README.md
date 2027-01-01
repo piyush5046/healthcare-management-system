@@ -30,7 +30,8 @@ incorrect.
   public doctor responses with audited edits and removals.
 - Patient and doctor appointment lists can be filtered by status and local date
   range.
-- Admin-managed demo invoices, in-app notifications and selected audit events.
+- Admin-managed demo invoices, in-app notifications and selected audit events,
+  including patient profile and medical-history reads.
 - Role-specific frontend for patients, doctors, and administrators.
 
 All self-registered accounts have the `PATIENT` role. Full medical records,
@@ -208,13 +209,17 @@ API endpoints (base URL `http://localhost:8080/api`):
 - `GET /auth/me`: send `Authorization: Bearer <accessToken>`.
 - `GET /patients/me`, `PUT /patients/me`: the authenticated patient's own
   profile. The `PUT` body is `{"name":"Demo Patient","phone":"555-0101"}`;
-  `GET` returns 404 until a profile is saved.
+  `GET` returns 404 until a profile is saved. Successful reads and updates are
+  audited without recording profile details.
 - `GET /patients/me/medical-history`: patient only; returns the patient's
   allergies and ongoing conditions, or null fields if no history is saved.
+  Successful patient reads are audited.
 - `PUT /patients/me/medical-history`: patient only; replaces both fields, each
   up to 2000 characters, for example
   `{"allergies":"Penicillin","conditions":"Asthma"}`. Use empty strings or
-  `null` to clear a field. Changes are audited without recording the values.
+  `null` to clear a field. Reads and changes are audited without recording the
+  medical values. An assigned doctor can also read the history only before an
+  upcoming appointment; that access is recorded against the patient history.
 - `POST /doctors`: admin only, creates a doctor account and profile; body
   `{"email":"doctor@example.com","password":"a-long-password","name":"Demo Doctor","specialization":"General"}`.
 - `GET /doctors`: authenticated doctor directory. Each doctor includes a
@@ -282,7 +287,8 @@ API endpoints (base URL `http://localhost:8080/api`):
 - `GET /appointments/{id}/medical-history`: assigned doctor only, for an
   upcoming scheduled or confirmed appointment. Returns only the patient's
   allergies and ongoing conditions; past or terminal appointments are not
-  eligible. Use synthetic data only.
+  eligible. Successful access is audited without recording those values. Use
+  synthetic data only.
 - `GET /appointments`: patients see their own, doctors see theirs, and admins
   see all.
 - `GET /appointments/{id}/review`: patient only; returns that patient's review
@@ -365,7 +371,7 @@ API endpoints (base URL `http://localhost:8080/api`):
   link to the appointment's details.
 - `GET /audit-events`: admin only; returns the latest 100 recorded events.
   The demo records successful registration and login, patient profile and
-  medical history and password updates, doctor creation, appointment changes,
+  medical history reads and updates, password updates, doctor creation, appointment changes,
   doctor review response changes, note and prescription creation and reads,
   availability and time-off changes, and invoice creation/payment status
   changes. Events contain IDs, actions and timestamps, not note text or

@@ -32,10 +32,11 @@ public class PatientMedicalHistoryService {
     public record HistoryResponse(String allergies, String conditions) { }
     public record UpdateRequest(String allergies, String conditions) { }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public HistoryResponse get(Long patientId) {
-        return histories.findById(patientId).map(PatientMedicalHistoryService::toResponse)
-                .orElseGet(PatientMedicalHistoryService::emptyResponse);
+        HistoryResponse response = readHistory(patientId);
+        audit.record(patientId, "MEDICAL_HISTORY_READ", "PATIENT_MEDICAL_HISTORY", patientId);
+        return response;
     }
 
     @Transactional
@@ -61,7 +62,7 @@ public class PatientMedicalHistoryService {
         return toResponse(history);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public HistoryResponse forAppointment(Long appointmentId, Authentication auth) {
         Appointment appointment = appointments.findById(appointmentId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
@@ -74,7 +75,15 @@ public class PatientMedicalHistoryService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Medical history is available only before an upcoming appointment");
         }
-        return get(appointment.getPatient().getId());
+        Long patientId = appointment.getPatient().getId();
+        HistoryResponse response = readHistory(patientId);
+        audit.record((Long) auth.getPrincipal(), "MEDICAL_HISTORY_READ", "PATIENT_MEDICAL_HISTORY", patientId);
+        return response;
+    }
+
+    private HistoryResponse readHistory(Long patientId) {
+        return histories.findById(patientId).map(PatientMedicalHistoryService::toResponse)
+                .orElseGet(PatientMedicalHistoryService::emptyResponse);
     }
 
     private static HistoryResponse toResponse(PatientMedicalHistory history) {
