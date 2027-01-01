@@ -15,6 +15,8 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "follow_up_tasks", indexes = {
@@ -37,6 +39,7 @@ public class FollowUpTask {
     @Column(name = "due_date", nullable = false)
     private LocalDate dueDate;
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(nullable = false, length = 20)
     private Status status;
     @Column(name = "due_reminder_sent_at")
