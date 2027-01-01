@@ -41,15 +41,32 @@ mvn spring-boot:run
 ```
 
 Keep the JWT secret stable across restarts if existing tokens need to remain valid.
-The default database URL can be overridden using `DB_URL`. Hibernate currently
-uses `ddl-auto: update` for development. On startup, older MySQL demo databases
-using an enum notification type are upgraded to `VARCHAR(32)` to support new
-notification types; the database account needs `ALTER` permission. The
-rescheduling history and request features also create new tables and require
-`CREATE` permission on an existing database. Back up
-existing data first. Unrecognized legacy column definitions stop startup and
-require manual migration. There is no general migration framework or production
-configuration.
+The default database URL can be overridden using `DB_URL`. Flyway creates and
+versions the schema on startup; Hibernate validates it rather than changing it.
+The database account needs permissions to create and alter tables and indexes,
+create foreign keys, and read and write the Flyway history table.
+
+### Existing demo databases
+
+Back up the database and verify the backup before upgrading. For a database
+created by earlier versions of this demo, stop all application instances,
+check that its existing schema has not been customized, then opt in once:
+
+```bash
+export FLYWAY_BASELINE_EXISTING=true
+mvn spring-boot:run
+```
+
+Flyway records baseline version 0, creates any missing demo tables and
+upgrades the legacy notification enum without deleting rows. Remove the
+environment variable after the upgrade. A nonempty database without Flyway
+history is otherwise rejected. Do not baseline an unrelated or modified
+schema: `CREATE TABLE IF NOT EXISTS` does not verify its existing constraints
+or indexes, and Hibernate validation is not a complete schema audit. An
+unsupported notification column stops migration and requires manual review.
+MySQL DDL is not transactional; if a migration fails, restore the backup before
+retrying rather than assuming it rolled back. This remains a demo, not a
+production migration procedure.
 
 For the demo administrator, set the following **before starting** the backend:
 
@@ -126,8 +143,9 @@ npm run build
 
 GitHub Actions runs the backend suite against H2 and a disposable MySQL 8
 service, plus the frontend tests and production build, on pushes and pull
-requests. The MySQL credentials in the workflow are for that isolated CI
-service only. Requiring these checks before merging is a separate repository
+requests. The MySQL suite tests both fresh migrations and a legacy schema
+upgrade. The MySQL credentials in the workflow are for that isolated CI service
+only. Requiring these checks before merging is a separate repository
 branch-protection setting.
 
 API endpoints (base URL `http://localhost:8080/api`):
@@ -243,13 +261,14 @@ API endpoints (base URL `http://localhost:8080/api`):
   compliance solution.
 
 Run backend tests with `mvn test` from the backend directory. They use an
-in-memory H2 database by default.
+in-memory H2 database by default and do not run the MySQL migrations.
 
 To run the same suite against MySQL, first create a **disposable, empty local
 database** and a dedicated `healthcare_test` user with privileges limited to
 that database. The suite **drops and recreates application tables**; never
-point it at a database containing data you need. Application tables must not
-exist when the suite starts; they are removed after each test class.
+point it at a database containing data you need. Application tables and the
+Flyway history table must not exist when the suite starts; they are removed
+after each test class.
 
 ```bash
 export HEALTHCARE_MYSQL_TEST_URL='jdbc:mysql://127.0.0.1:3306/healthcare_test_demo?sslMode=REQUIRED'
@@ -266,6 +285,6 @@ the TLS settings only for your local test server. Unset the three
 ## Planned work
 
 Full medical records, real payments, email/SMS delivery, comprehensive audit
-controls, migrations, deployment and operational controls remain
+controls, deployment and operational controls remain
 unimplemented. Documents in `docs/` contain earlier proposals, not a description
 of current functionality.

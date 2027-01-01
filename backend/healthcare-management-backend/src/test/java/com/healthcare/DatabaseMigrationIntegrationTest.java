@@ -1,0 +1,81 @@
+package com.healthcare;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.util.List;
+import javax.sql.DataSource;
+import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.FlywayException;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.TestPropertySource;
+
+@SpringBootTest
+@TestPropertySource(properties = {
+        "spring.datasource.url=jdbc:h2:mem:migration_test;DB_CLOSE_DELAY=-1",
+        "spring.datasource.username=sa",
+        "spring.datasource.password=",
+        "spring.datasource.driver-class-name=org.h2.Driver",
+        "spring.jpa.hibernate.ddl-auto=create-drop",
+        "app.jwt-secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+})
+class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
+    @Autowired JdbcTemplate jdbc;
+    @Autowired DataSource dataSource;
+    @Autowired(required = false) Flyway flyway;
+
+    @Test
+    void upgradesLegacySchemaWithoutLosingData() {
+        Assumptions.assumeTrue(System.getenv("HEALTHCARE_MYSQL_TEST_URL") != null);
+        assertEquals(2, flyway.info().applied().length);
+
+        jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (1,'patient@example.test','demo','PATIENT')");
+        jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (2,'doctor@example.test','demo','DOCTOR')");
+        jdbc.update("INSERT INTO doctors (id,name,specialization,user_id) VALUES (1,'Demo Doctor','General',2)");
+        jdbc.update("INSERT INTO appointments (id,starts_at,status,doctor_id,patient_id) " +
+                "VALUES (1,'2030-01-01 09:00:00','CONFIRMED',1,1)");
+        jdbc.update("INSERT INTO notifications (id,user_id,type,resource_id,created_at) " +
+                "VALUES (1,1,'APPOINTMENT_BOOKED',1,NOW())");
+        jdbc.execute("DROP TABLE appointment_reschedule_requests");
+        jdbc.execute("DROP TABLE appointment_reschedules");
+        jdbc.execute("ALTER TABLE notifications DROP CHECK chk_notification_type");
+        jdbc.execute("ALTER TABLE notifications MODIFY COLUMN type " +
+                "ENUM('APPOINTMENT_BOOKED','APPOINTMENT_STATUS_CHANGED','PRESCRIPTION_ADDED','NOTE_ADDED'," +
+                "'INVOICE_ISSUED','INVOICE_MARKED_PAID') NOT NULL");
+        jdbc.execute("DROP TABLE flyway_schema_history");
+
+        Flyway withoutBaseline = Flyway.configure().dataSource(dataSource).baselineVersion("0").load();
+        assertThrows(FlywayException.class, withoutBaseline::migrate);
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM appointments WHERE id=1", Integer.class));
+
+        Flyway upgrade = Flyway.configure().dataSource(dataSource).baselineVersion("0")
+                .baselineOnMigrate(true).load();
+        assertEquals(2, upgrade.migrate().migrationsExecuted);
+        assertEquals(0, upgrade.migrate().migrationsExecuted);
+        assertEquals("CONFIRMED", jdbc.queryForObject("SELECT status FROM appointments WHERE id=1", String.class));
+        assertEquals("APPOINTMENT_BOOKED", jdbc.queryForObject("SELECT type FROM notifications WHERE id=1", String.class));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM appointment_reschedules", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM appointment_reschedule_requests", Integer.class));
+        for (String type : List.of("APPOINTMENT_TIME_OFF_CONFLICT", "APPOINTMENT_RESCHEDULED",
+                "RESCHEDULE_REQUESTED", "RESCHEDULE_REQUEST_ACCEPTED",
+                "RESCHEDULE_REQUEST_DECLINED", "RESCHEDULE_REQUEST_WITHDRAWN")) {
+            jdbc.update("INSERT INTO notifications (user_id,type,resource_id,created_at) VALUES (1,?,1,NOW())", type);
+            assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM notifications WHERE type=?", Integer.class, type));
+        }
+
+        jdbc.update("DELETE FROM notifications WHERE id <> 1");
+        jdbc.execute("ALTER TABLE notifications MODIFY COLUMN type " +
+                "ENUM('APPOINTMENT_BOOKED','UNSUPPORTED_NOTIFICATION_TYPE_OVER_32_CHARS') NOT NULL");
+        jdbc.execute("DROP TABLE flyway_schema_history");
+        Flyway unsupported = Flyway.configure().dataSource(dataSource).baselineVersion("0")
+                .baselineOnMigrate(true).load();
+        assertThrows(FlywayException.class, unsupported::migrate);
+        assertEquals("APPOINTMENT_BOOKED", jdbc.queryForObject("SELECT type FROM notifications WHERE id=1", String.class));
+        assertEquals("enum", jdbc.queryForObject("SELECT DATA_TYPE FROM information_schema.columns " +
+                "WHERE table_schema=DATABASE() AND table_name='notifications' AND column_name='type'", String.class));
+    }
+}

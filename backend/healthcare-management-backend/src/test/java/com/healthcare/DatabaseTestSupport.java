@@ -19,6 +19,7 @@ abstract class DatabaseTestSupport {
     static void databaseProperties(DynamicPropertyRegistry registry) {
         String url = System.getenv("HEALTHCARE_MYSQL_TEST_URL");
         if (url == null) {
+            registry.add("spring.flyway.enabled", () -> "false");
             return;
         }
         String username = System.getenv("HEALTHCARE_MYSQL_TEST_USERNAME");
@@ -31,8 +32,7 @@ abstract class DatabaseTestSupport {
         registry.add("spring.datasource.username", () -> username);
         registry.add("spring.datasource.password", () -> password);
         registry.add("spring.datasource.driver-class-name", () -> "com.mysql.cj.jdbc.Driver");
-        registry.add("spring.jpa.hibernate.ddl-auto", () -> "create-only");
-        registry.add("spring.jpa.properties.hibernate.hbm2ddl.halt_on_error", () -> "true");
+        registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
     }
 
     @AfterAll
@@ -55,6 +55,7 @@ abstract class DatabaseTestSupport {
                 for (String tableName : tableNames) {
                     statement.execute("DROP TABLE IF EXISTS `" + tableName + "`");
                 }
+                statement.execute("DROP TABLE IF EXISTS flyway_schema_history");
             } finally {
                 statement.execute("SET FOREIGN_KEY_CHECKS = 1");
             }

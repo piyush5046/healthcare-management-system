@@ -9,10 +9,12 @@ manual demo invoices, in-app notifications and selected audit events. An Angular
 frontend provides role-specific demo workflows. See
 [README.md](README.md) for setup and API details.
 
-GitHub Actions runs backend tests on H2 and disposable MySQL, and frontend tests
-and a production build on pushes and pull requests.
+Flyway versions the MySQL schema, with explicit opt-in for existing demo
+databases. GitHub Actions runs backend tests on H2 and disposable MySQL,
+including fresh and legacy migrations, and frontend tests and a production build
+on pushes and pull requests.
 
 Full medical records, real payment processing, email/SMS delivery, comprehensive
-audit controls, migrations, CD and deployment are not implemented.
+audit controls, CD and deployment are not implemented.
 The system has not been assessed for healthcare compliance and must not be used
 with real patient data.

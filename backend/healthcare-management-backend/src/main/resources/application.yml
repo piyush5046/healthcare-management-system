@@ -11,7 +11,7 @@ spring:
   jpa:
     open-in-view: false
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate
     properties:
       hibernate:
         format_sql: true
@@ -19,6 +19,10 @@ spring:
           batch_size: 20
           fetch_size: 50
     show-sql: false
+
+  flyway:
+    baseline-version: 0
+    baseline-on-migrate: ${FLYWAY_BASELINE_EXISTING:false}
   
   mail:
     host: smtp.gmail.com
