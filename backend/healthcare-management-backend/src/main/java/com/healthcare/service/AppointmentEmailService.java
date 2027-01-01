@@ -5,6 +5,9 @@ import com.healthcare.entity.AppointmentRescheduleRequest;
 import com.healthcare.entity.UserAccount;
 import java.time.Instant;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Async;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
@@ -59,10 +62,22 @@ public class AppointmentEmailService {
                         + status.name().toLowerCase() + ". Sign in to view the appointment.");
     }
 
+    @Async
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void sendPasswordReset(PasswordResetEmailRequested request) {
+        send(request.recipient(), "Reset your healthcare demo password",
+                "Use this link to reset your password:\n" + request.resetLink()
+                        + "\n\nThis link expires in 30 minutes. If you did not request a reset, you can ignore this email.");
+    }
+
     private void send(UserAccount recipient, String subject, String text) {
+        send(recipient.getEmail(), subject, text);
+    }
+
+    private void send(String recipient, String subject, String text) {
         SimpleMailMessage message = new SimpleMailMessage();
         message.setFrom(from);
-        message.setTo(recipient.getEmail());
+        message.setTo(recipient);
         message.setSubject(subject);
         message.setText(text);
         mailSender.send(message);

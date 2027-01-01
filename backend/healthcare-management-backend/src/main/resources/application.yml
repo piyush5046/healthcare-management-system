@@ -67,6 +67,7 @@ logging:
 
 app:
   jwt-secret: ${JWT_SECRET}
+  frontend-url: ${APP_FRONTEND_URL:http://localhost:4200}
 
   name: Healthcare Management System
   version: 1.0.0

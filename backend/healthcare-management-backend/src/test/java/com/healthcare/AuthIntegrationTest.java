@@ -9,11 +9,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.healthcare.entity.PasswordResetToken;
+import com.healthcare.repository.PasswordResetTokenRepository;
 import com.healthcare.repository.UserAccountRepository;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
 import java.time.Instant;
+import java.sql.Timestamp;
 import java.util.Date;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -22,12 +25,22 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.web.util.UriComponentsBuilder;
+import org.mockito.ArgumentCaptor;
+
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -43,10 +56,14 @@ class AuthIntegrationTest extends DatabaseTestSupport {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired UserAccountRepository users;
+    @Autowired PasswordResetTokenRepository resetTokens;
+    @Autowired JdbcTemplate jdbc;
     @Autowired PasswordEncoder passwords;
+    @MockBean JavaMailSender mailSender;
 
     @BeforeEach
     void clearUsers() {
+        resetTokens.deleteAll();
         users.deleteAll();
     }
 
@@ -107,6 +124,9 @@ class AuthIntegrationTest extends DatabaseTestSupport {
                         .content(json.writeValueAsString(Map.of("email", "change-password@example.com",
                                 "password", oldPassword))))
                 .andExpect(status().isCreated());
+        var account = users.findByEmail("change-password@example.com").orElseThrow();
+        resetTokens.save(new PasswordResetToken("a".repeat(64), account, Instant.now(),
+                Instant.now().plusSeconds(1800)));
 
         String login = mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("email", "change-password@example.com",
@@ -131,6 +151,7 @@ class AuthIntegrationTest extends DatabaseTestSupport {
                 .andExpect(header().string("Cache-Control", "no-store"));
         mvc.perform(get("/auth/me").header("Authorization", "Bearer " + oldToken))
                 .andExpect(status().isUnauthorized());
+        assertEquals(0, resetTokens.count());
         mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("email", "change-password@example.com",
                                 "password", oldPassword))))
@@ -140,6 +161,108 @@ class AuthIntegrationTest extends DatabaseTestSupport {
                                 "password", newPassword))))
                 .andExpect(status().isOk());
         assertEquals(1, users.findByEmail("change-password@example.com").orElseThrow().getTokenVersion());
+    }
+
+    @Test
+    void passwordResetUsesGenericResponsesAndSingleUseTokenToRevokeSessions() throws Exception {
+        String oldPassword = "example-password-123";
+        String newPassword = "recovered-password-456";
+        mvc.perform(post("/auth/register").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", "recovery@example.com",
+                                "password", oldPassword))))
+                .andExpect(status().isCreated());
+
+        String login = mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", "recovery@example.com",
+                                "password", oldPassword))))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String oldToken = json.readTree(login).get("accessToken").asText();
+
+        MvcResult unknown = mvc.perform(post("/auth/password-reset-requests").header("Authorization", "Bearer invalid")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", "unknown@example.com"))))
+                .andExpect(status().isAccepted())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andReturn();
+        MvcResult known = mvc.perform(post("/auth/password-reset-requests").header("Authorization", "Bearer invalid")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", "recovery@example.com"))))
+                .andExpect(status().isAccepted())
+                .andReturn();
+        assertEquals(json.readTree(unknown.getResponse().getContentAsString()),
+                json.readTree(known.getResponse().getContentAsString()));
+        MvcResult repeated = mvc.perform(post("/auth/password-reset-requests").header("Authorization", "Bearer invalid")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", "recovery@example.com"))))
+                .andExpect(status().isAccepted())
+                .andReturn();
+        assertEquals(json.readTree(known.getResponse().getContentAsString()),
+                json.readTree(repeated.getResponse().getContentAsString()));
+
+        ArgumentCaptor<SimpleMailMessage> messages = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender, timeout(2000).times(1)).send(messages.capture());
+        assertEquals("recovery@example.com", messages.getValue().getTo()[0]);
+        String link = messages.getValue().getText().lines()
+                .filter(line -> line.startsWith("http://"))
+                .findFirst().orElseThrow();
+        String token = UriComponentsBuilder.fromUriString(link).build()
+                .getQueryParams().getFirst("passwordResetToken");
+        org.junit.jupiter.api.Assertions.assertNotNull(token);
+        assertEquals(1, resetTokens.count());
+        org.junit.jupiter.api.Assertions.assertNotEquals(token, resetTokens.findAll().get(0).getTokenHash());
+
+        mvc.perform(post("/auth/password-resets").header("Authorization", "Bearer invalid")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("token", token, "newPassword", newPassword))))
+                .andExpect(status().isNoContent())
+                .andExpect(header().string("Cache-Control", "no-store"));
+        mvc.perform(get("/auth/me").header("Authorization", "Bearer " + oldToken))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", "recovery@example.com",
+                                "password", oldPassword))))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", "recovery@example.com",
+                                "password", newPassword))))
+                .andExpect(status().isOk());
+        mvc.perform(post("/auth/password-resets").header("Authorization", "Bearer invalid")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("token", token, "newPassword", oldPassword))))
+                .andExpect(status().isBadRequest());
+        assertEquals(0, resetTokens.count());
+    }
+
+    @Test
+    void expiredPasswordResetTokensCannotChangeThePassword() throws Exception {
+        String oldPassword = "example-password-123";
+        mvc.perform(post("/auth/register").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", "expired-reset@example.com",
+                                "password", oldPassword))))
+                .andExpect(status().isCreated());
+        mvc.perform(post("/auth/password-reset-requests").header("Authorization", "Bearer invalid")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", "expired-reset@example.com"))))
+                .andExpect(status().isAccepted());
+
+        ArgumentCaptor<SimpleMailMessage> messages = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender, timeout(2000)).send(messages.capture());
+        String link = messages.getValue().getText().lines()
+                .filter(line -> line.startsWith("http://"))
+                .findFirst().orElseThrow();
+        String token = UriComponentsBuilder.fromUriString(link).build()
+                .getQueryParams().getFirst("passwordResetToken");
+        String tokenHash = resetTokens.findAll().get(0).getTokenHash();
+        jdbc.update("UPDATE password_reset_tokens SET expires_at = ? WHERE token_hash = ?",
+                Timestamp.from(Instant.now().minusSeconds(1)), tokenHash);
+
+        mvc.perform(post("/auth/password-resets").header("Authorization", "Bearer invalid")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("token", token, "newPassword", "recovered-password-456"))))
+                .andExpect(status().isBadRequest());
+        org.junit.jupiter.api.Assertions.assertTrue(passwords.matches(oldPassword,
+                users.findByEmail("expired-reset@example.com").orElseThrow().getPasswordHash()));
     }
 
     @Test

@@ -66,6 +66,21 @@ describe('demo authentication', () => {
     expect(auth.token()).toBe('demo-token');
   });
 
+  it('requests a recovery email and redeems a reset token', async () => {
+    const request = auth.requestPasswordReset('demo@example.test');
+    const resetRequest = http.expectOne('/api/auth/password-reset-requests');
+    expect(resetRequest.request.body).toEqual({ email: 'demo@example.test' });
+    expect(resetRequest.request.headers.has('Authorization')).toBe(false);
+    resetRequest.flush({ message: 'If an account exists for that email, reset instructions will be sent.' });
+    await request;
+
+    const reset = auth.resetPassword('single-use-token', 'recovered-password-456');
+    const completion = http.expectOne('/api/auth/password-resets');
+    expect(completion.request.body).toEqual({ token: 'single-use-token', newPassword: 'recovered-password-456' });
+    completion.flush(null);
+    await reset;
+  });
+
   it('attaches credentials only to local API calls and clears expired sessions', async () => {
     await signIn();
     const client = TestBed.inject(HttpClient);
