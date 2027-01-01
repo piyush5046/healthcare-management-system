@@ -9,6 +9,7 @@ incorrect.
 ## Implemented
 
 - Patient account registration with BCrypt password hashing.
+- Single-use email verification for new patient accounts before sign-in.
 - Login with a 15-minute bearer token.
 - Password changes that require the current password and revoke all active tokens.
 - Email password recovery with single-use, expiring links that revoke all active tokens.
@@ -36,8 +37,9 @@ incorrect.
 
 All self-registered accounts have the `PATIENT` role. Full medical records,
 real payment processing, refresh tokens, and deployment manifests are not yet
-implemented. Authentication lacks production controls such
-as rate limiting, account recovery, email verification, and revocation.
+implemented. Authentication still lacks production controls such as rate
+limiting and abuse monitoring. Email and password recovery require working
+SMTP configuration.
 
 ## Backend setup
 
@@ -191,8 +193,17 @@ branch-protection setting.
 API endpoints (base URL `http://localhost:8080/api`):
 
 - `POST /auth/register`: JSON `{"email":"patient@example.com","password":"a-long-password"}`.
-  Returns the created account. Passwords must be at least 12 characters and at
-  most 72 UTF-8 bytes.
+  Returns the created account and sends a verification email. New patient
+  accounts cannot sign in until verified. Passwords must be at least 12
+  characters and at most 72 UTF-8 bytes.
+- `POST /auth/email-verification-requests`: public; body
+  `{"email":"patient@example.com"}`. Always returns the same 202 response
+  whether or not an unverified account exists. Verification messages are
+  throttled to one per minute per account.
+- `POST /auth/email-verifications`: public; body
+  `{"token":"the-single-use-email-token"}`. Returns 204 on success and
+  consumes the token. Links expire after 24 hours. Existing accounts remain
+  verified during migration.
 - `POST /auth/login`: same JSON; returns `accessToken`, `tokenType`, and
   `expiresIn` in seconds.
 - `POST /auth/change-password`: authenticated; body
@@ -371,7 +382,8 @@ API endpoints (base URL `http://localhost:8080/api`):
   link to the appointment's details.
 - `GET /audit-events`: admin only; returns the latest 100 recorded events.
   The demo records successful registration and login, patient profile and
-  medical history reads and updates, password updates, doctor creation, appointment changes,
+  medical history reads and updates, email verification and password updates,
+  doctor creation, appointment changes,
   doctor review response changes, note and prescription creation and reads,
   availability and time-off changes, and invoice creation/payment status
   changes. Events contain IDs, actions and timestamps, not note text or

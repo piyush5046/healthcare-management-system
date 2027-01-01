@@ -38,6 +38,14 @@ export class AuthService {
     this.logout();
   }
 
+  async requestEmailVerification(email: string): Promise<void> {
+    await firstValueFrom(this.http.post<void>('/api/auth/email-verification-requests', { email }));
+  }
+
+  async verifyEmail(token: string): Promise<void> {
+    await firstValueFrom(this.http.post<void>('/api/auth/email-verifications', { token }));
+  }
+
   logout(): void {
     this.accessToken = null;
     this.account.set(null);

@@ -19,14 +19,18 @@ import { errorMessage } from '../core/api.service';
       <section class="auth-panel"><div class="auth-box">
         <div class="mobile-brand"><span class="brand-mark">+</span> careline</div>
         <div class="eyebrow">WELCOME TO CARELINE</div>
-        <h2>{{ passwordResetToken ? 'Choose a new password' : requestingReset ? 'Reset your password' : registering ? 'Create your account' : 'Welcome back' }}</h2>
-        <p>{{ passwordResetToken ? 'Choose a new password for your healthcare demo account.' : requestingReset ? 'Enter your email and we’ll send reset instructions if an account exists.' : registering ? 'Create a patient account to explore the demo.' : 'Sign in to your healthcare workspace.' }}</p>
+        <h2>{{ emailVerificationToken ? 'Verifying your email' : passwordResetToken ? 'Choose a new password' : requestingReset ? 'Reset your password' : registering ? 'Create your account' : 'Welcome back' }}</h2>
+        <p>{{ emailVerificationToken ? 'Please wait while we verify your email address.' : passwordResetToken ? 'Choose a new password for your healthcare demo account.' : requestingReset ? 'Enter your email and we’ll send reset instructions if an account exists.' : registering ? 'Create a patient account to explore the demo.' : 'Sign in to your healthcare workspace.' }}</p>
         @if (expired) { <div class="notice warning" role="status">Your session has expired. Please sign in again.</div> }
         @if (passwordChanged) { <div class="notice success" role="status">Password changed. Your other sessions were signed out. Sign in with your new password.</div> }
         @if (passwordResetComplete) { <div class="notice success" role="status">Password reset. Sign in with your new password.</div> }
+        @if (emailVerified) { <div class="notice success" role="status">Email verified. You can sign in now.</div> }
         @if (success()) { <div class="notice success" role="status">{{ success() }}</div> }
         @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
-        @if (passwordResetToken) {
+        @if (emailVerificationToken) {
+          <div class="notice" role="status">{{ busy() ? 'Verifying your email…' : 'Verifying your email address…' }}</div>
+          <p class="auth-switch"><button type="button" class="link-button" (click)="backToSignIn()">Return to sign in</button></p>
+        } @else if (passwordResetToken) {
           <form #resetForm="ngForm" (ngSubmit)="resetPassword()" class="form-stack">
             <label>New password<input name="newPassword" type="password" autocomplete="new-password" required minlength="12" maxlength="72" [(ngModel)]="newPassword"></label>
             <label>Confirm new password<input name="confirmPassword" type="password" autocomplete="new-password" required minlength="12" maxlength="72" [(ngModel)]="confirmPassword"></label>
@@ -49,7 +53,10 @@ import { errorMessage } from '../core/api.service';
             <button class="button primary wide" type="submit" [disabled]="form.invalid || busy()">{{ busy() ? 'Please wait…' : (registering ? 'Create patient account' : 'Sign in') }} <span>→</span></button>
           </form>
           <p class="auth-switch">{{ registering ? 'Already have an account?' : 'New to the demo?' }} <button type="button" class="link-button" (click)="toggle()">{{ registering ? 'Sign in' : 'Create a patient account' }}</button></p>
-          @if (!registering) { <p class="auth-switch"><button type="button" class="link-button" (click)="showResetRequest()">Forgot password?</button></p> }
+          @if (!registering) {
+            <p class="auth-switch"><button type="button" class="link-button" (click)="requestEmailVerification()" [disabled]="!email.trim() || busy()">Resend verification email</button></p>
+            <p class="auth-switch"><button type="button" class="link-button" (click)="showResetRequest()">Forgot password?</button></p>
+          }
         }
         <div class="auth-safety"><strong>Demo environment</strong><br>Do not enter real patient information. This application is not production-ready.</div>
       </div></section>
@@ -63,7 +70,9 @@ export class AuthPage {
   protected readonly expired = this.route.snapshot.queryParamMap.has('expired');
   protected readonly passwordChanged = this.route.snapshot.queryParamMap.has('passwordChanged');
   protected passwordResetComplete = this.route.snapshot.queryParamMap.has('passwordReset');
+  protected readonly emailVerified = this.route.snapshot.queryParamMap.has('emailVerified');
   protected passwordResetToken = this.route.snapshot.queryParamMap.get('passwordResetToken') ?? '';
+  protected emailVerificationToken = this.route.snapshot.queryParamMap.get('emailVerificationToken') ?? '';
   protected readonly error = signal('');
   protected readonly success = signal('');
   protected readonly busy = signal(false);
@@ -75,7 +84,11 @@ export class AuthPage {
   protected confirmPassword = '';
 
   constructor() {
-    if (this.auth.account() && !this.passwordResetToken) void this.router.navigateByUrl('/');
+    if (this.emailVerificationToken) {
+      void this.verifyEmail();
+    } else if (this.auth.account() && !this.passwordResetToken) {
+      void this.router.navigateByUrl('/');
+    }
   }
 
   protected toggle(): void {
@@ -94,12 +107,46 @@ export class AuthPage {
   protected backToSignIn(): void {
     this.requestingReset = false;
     this.passwordResetToken = '';
+    this.emailVerificationToken = '';
     this.passwordResetComplete = false;
     this.newPassword = '';
     this.confirmPassword = '';
     this.error.set('');
     this.success.set('');
     void this.router.navigate(['/login']);
+  }
+
+  protected async requestEmailVerification(): Promise<void> {
+    this.error.set('');
+    this.success.set('');
+    if (!this.email.trim()) {
+      this.error.set('Enter your email address first.');
+      return;
+    }
+    this.busy.set(true);
+    try {
+      await this.auth.requestEmailVerification(this.email.trim());
+      this.success.set('If an unverified account exists for that email, verification instructions will be sent.');
+    } catch (error: unknown) {
+      this.error.set(errorMessage(error));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  protected async verifyEmail(): Promise<void> {
+    this.error.set('');
+    this.busy.set(true);
+    try {
+      await this.auth.verifyEmail(this.emailVerificationToken);
+      this.emailVerificationToken = '';
+      this.success.set('Email verified. You can sign in now.');
+      await this.router.navigate(['/login'], { replaceUrl: true, queryParams: { emailVerified: '1' } });
+    } catch (error: unknown) {
+      this.error.set(errorMessage(error));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   protected async requestPasswordReset(): Promise<void> {
@@ -156,7 +203,7 @@ export class AuthPage {
         await this.auth.register(credentials);
         this.registering = false;
         this.password = '';
-        this.success.set('Account created. You can now sign in.');
+        this.success.set('Account created. Check your email to verify it before signing in.');
       } else {
         await this.auth.login(credentials);
         this.password = '';

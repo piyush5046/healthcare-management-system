@@ -1850,8 +1850,9 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     }
 
     private void register(String email) throws Exception {
-        send(post("/auth/register"), null, Map.of("email", email, "password", "patient-password-123"))
-                .andExpect(status().isCreated());
+        UserAccount patient = users.saveAndFlush(
+                new UserAccount(email, passwords.encode("patient-password-123")));
+        users.markEmailVerified(patient.getId());
     }
 
     private String login(String email, String password) throws Exception {

@@ -27,6 +27,9 @@ public class UserAccount {
     @Column(name = "token_version", nullable = false)
     private long tokenVersion;
 
+    @Column(name = "email_verified", nullable = false)
+    private boolean emailVerified;
+
     @Column(name = "reminder_in_app_24_hours", nullable = false)
     private boolean reminderInApp24Hours = true;
 
@@ -50,6 +53,7 @@ public class UserAccount {
         this.email = email;
         this.passwordHash = passwordHash;
         this.role = role.name();
+        this.emailVerified = role != Role.PATIENT;
     }
 
     public Long getId() {
@@ -71,6 +75,10 @@ public class UserAccount {
     public long getTokenVersion() {
         return tokenVersion;
     }
+
+    public boolean isEmailVerified() { return emailVerified; }
+
+    public void markEmailVerified() { this.emailVerified = true; }
 
     public boolean isReminderInApp24Hours() { return reminderInApp24Hours; }
     public boolean isReminderEmail24Hours() { return reminderEmail24Hours; }

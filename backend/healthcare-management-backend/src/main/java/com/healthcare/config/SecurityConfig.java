@@ -28,7 +28,8 @@ public class SecurityConfig {
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, "/auth/register", "/auth/login",
-                                "/auth/password-reset-requests", "/auth/password-resets").permitAll()
+                                "/auth/password-reset-requests", "/auth/password-resets",
+                                "/auth/email-verification-requests", "/auth/email-verifications").permitAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(new JwtAuthenticationFilter(tokens, users), UsernamePasswordAuthenticationFilter.class)
                 .build();

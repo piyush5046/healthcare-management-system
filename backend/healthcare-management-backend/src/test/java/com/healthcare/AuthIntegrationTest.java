@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.healthcare.entity.PasswordResetToken;
+import com.healthcare.repository.EmailVerificationTokenRepository;
 import com.healthcare.repository.PasswordResetTokenRepository;
 import com.healthcare.repository.UserAccountRepository;
 import io.jsonwebtoken.Jwts;
@@ -57,12 +58,14 @@ class AuthIntegrationTest extends DatabaseTestSupport {
     @Autowired ObjectMapper json;
     @Autowired UserAccountRepository users;
     @Autowired PasswordResetTokenRepository resetTokens;
+    @Autowired EmailVerificationTokenRepository verificationTokens;
     @Autowired JdbcTemplate jdbc;
     @Autowired PasswordEncoder passwords;
     @MockBean JavaMailSender mailSender;
 
     @BeforeEach
     void clearUsers() {
+        verificationTokens.deleteAll();
         resetTokens.deleteAll();
         users.deleteAll();
     }
@@ -80,6 +83,36 @@ class AuthIntegrationTest extends DatabaseTestSupport {
         var stored = users.findByEmail("patient@example.com").orElseThrow();
         org.junit.jupiter.api.Assertions.assertTrue(passwords.matches("example-password-123", stored.getPasswordHash()));
         org.junit.jupiter.api.Assertions.assertNotEquals("example-password-123", stored.getPasswordHash());
+        org.junit.jupiter.api.Assertions.assertFalse(stored.isEmailVerified());
+        mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", "patient@example.com",
+                                "password", "example-password-123"))))
+                .andExpect(status().isUnauthorized());
+
+        ArgumentCaptor<SimpleMailMessage> verificationMessages = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender, timeout(2000)).send(verificationMessages.capture());
+        assertEquals("patient@example.com", verificationMessages.getValue().getTo()[0]);
+        String verificationLink = verificationMessages.getValue().getText().lines()
+                .filter(line -> line.startsWith("http://"))
+                .findFirst().orElseThrow();
+        String verificationToken = UriComponentsBuilder.fromUriString(verificationLink).build()
+                .getQueryParams().getFirst("emailVerificationToken");
+        org.junit.jupiter.api.Assertions.assertNotNull(verificationToken);
+        assertEquals(1, verificationTokens.count());
+        org.junit.jupiter.api.Assertions.assertNotEquals(
+                verificationToken, verificationTokens.findAll().get(0).getTokenHash());
+
+        mvc.perform(post("/auth/email-verifications").header("Authorization", "Bearer invalid")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("token", verificationToken))))
+                .andExpect(status().isNoContent())
+                .andExpect(header().string("Cache-Control", "no-store"));
+        org.junit.jupiter.api.Assertions.assertTrue(users.findByEmail("patient@example.com").orElseThrow().isEmailVerified());
+        assertEquals(0, verificationTokens.count());
+        mvc.perform(post("/auth/email-verifications").header("Authorization", "Bearer invalid")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("token", verificationToken))))
+                .andExpect(status().isBadRequest());
 
         String response = mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("email", "patient@example.com",
@@ -117,6 +150,60 @@ class AuthIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
+    void emailVerificationRequestsAreGenericAndThrottled() throws Exception {
+        mvc.perform(post("/auth/register").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", "verify-request@example.com",
+                                "password", "example-password-123"))))
+                .andExpect(status().isCreated());
+
+        MvcResult unknown = mvc.perform(post("/auth/email-verification-requests")
+                        .header("Authorization", "Bearer invalid")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", "unknown@example.com"))))
+                .andExpect(status().isAccepted())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andReturn();
+        MvcResult known = mvc.perform(post("/auth/email-verification-requests")
+                        .header("Authorization", "Bearer invalid")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", "verify-request@example.com"))))
+                .andExpect(status().isAccepted())
+                .andReturn();
+        assertEquals(json.readTree(unknown.getResponse().getContentAsString()),
+                json.readTree(known.getResponse().getContentAsString()));
+
+        ArgumentCaptor<SimpleMailMessage> messages = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender, timeout(2000).times(1)).send(messages.capture());
+        assertEquals("verify-request@example.com", messages.getValue().getTo()[0]);
+        assertEquals(1, verificationTokens.count());
+    }
+
+    @Test
+    void expiredEmailVerificationTokensCannotVerifyAnAccount() throws Exception {
+        mvc.perform(post("/auth/register").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", "expired-verification@example.com",
+                                "password", "example-password-123"))))
+                .andExpect(status().isCreated());
+        ArgumentCaptor<SimpleMailMessage> messages = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender, timeout(2000)).send(messages.capture());
+        String link = messages.getValue().getText().lines()
+                .filter(line -> line.startsWith("http://"))
+                .findFirst().orElseThrow();
+        String token = UriComponentsBuilder.fromUriString(link).build()
+                .getQueryParams().getFirst("emailVerificationToken");
+        String tokenHash = verificationTokens.findAll().get(0).getTokenHash();
+        jdbc.update("UPDATE email_verification_tokens SET expires_at = ? WHERE token_hash = ?",
+                Timestamp.from(Instant.now().minusSeconds(1)), tokenHash);
+
+        mvc.perform(post("/auth/email-verifications").header("Authorization", "Bearer invalid")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("token", token))))
+                .andExpect(status().isBadRequest());
+        org.junit.jupiter.api.Assertions.assertFalse(
+                users.findByEmail("expired-verification@example.com").orElseThrow().isEmailVerified());
+    }
+
+    @Test
     void changingPasswordRequiresCurrentPasswordAndRevokesExistingTokens() throws Exception {
         String oldPassword = "example-password-123";
         String newPassword = "another-password-456";
@@ -125,6 +212,7 @@ class AuthIntegrationTest extends DatabaseTestSupport {
                                 "password", oldPassword))))
                 .andExpect(status().isCreated());
         var account = users.findByEmail("change-password@example.com").orElseThrow();
+        users.markEmailVerified(account.getId());
         resetTokens.save(new PasswordResetToken("a".repeat(64), account, Instant.now(),
                 Instant.now().plusSeconds(1800)));
 
@@ -171,6 +259,7 @@ class AuthIntegrationTest extends DatabaseTestSupport {
                         .content(json.writeValueAsString(Map.of("email", "recovery@example.com",
                                 "password", oldPassword))))
                 .andExpect(status().isCreated());
+        users.markEmailVerified(users.findByEmail("recovery@example.com").orElseThrow().getId());
 
         String login = mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("email", "recovery@example.com",
@@ -201,9 +290,12 @@ class AuthIntegrationTest extends DatabaseTestSupport {
                 json.readTree(repeated.getResponse().getContentAsString()));
 
         ArgumentCaptor<SimpleMailMessage> messages = ArgumentCaptor.forClass(SimpleMailMessage.class);
-        verify(mailSender, timeout(2000).times(1)).send(messages.capture());
-        assertEquals("recovery@example.com", messages.getValue().getTo()[0]);
-        String link = messages.getValue().getText().lines()
+        verify(mailSender, timeout(2000).times(2)).send(messages.capture());
+        SimpleMailMessage resetMessage = messages.getAllValues().stream()
+                .filter(message -> message.getSubject().startsWith("Reset your"))
+                .findFirst().orElseThrow();
+        assertEquals("recovery@example.com", resetMessage.getTo()[0]);
+        String link = resetMessage.getText().lines()
                 .filter(line -> line.startsWith("http://"))
                 .findFirst().orElseThrow();
         String token = UriComponentsBuilder.fromUriString(link).build()
@@ -247,8 +339,11 @@ class AuthIntegrationTest extends DatabaseTestSupport {
                 .andExpect(status().isAccepted());
 
         ArgumentCaptor<SimpleMailMessage> messages = ArgumentCaptor.forClass(SimpleMailMessage.class);
-        verify(mailSender, timeout(2000)).send(messages.capture());
-        String link = messages.getValue().getText().lines()
+        verify(mailSender, timeout(2000).times(2)).send(messages.capture());
+        SimpleMailMessage resetMessage = messages.getAllValues().stream()
+                .filter(message -> message.getSubject().startsWith("Reset your"))
+                .findFirst().orElseThrow();
+        String link = resetMessage.getText().lines()
                 .filter(line -> line.startsWith("http://"))
                 .findFirst().orElseThrow();
         String token = UriComponentsBuilder.fromUriString(link).build()

@@ -5,6 +5,7 @@ import com.healthcare.entity.UserAccount;
 import com.healthcare.repository.UserAccountRepository;
 import com.healthcare.service.AccountService;
 import com.healthcare.service.AuditService;
+import com.healthcare.service.EmailVerificationService;
 import com.healthcare.service.PasswordResetService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
@@ -33,15 +34,18 @@ public class AuthController {
     private final AccountService accounts;
     private final AuditService audit;
     private final PasswordResetService passwordResets;
+    private final EmailVerificationService emailVerifications;
 
     public AuthController(UserAccountRepository users, PasswordEncoder passwords, TokenService tokens,
-                          AccountService accounts, AuditService audit, PasswordResetService passwordResets) {
+                          AccountService accounts, AuditService audit, PasswordResetService passwordResets,
+                          EmailVerificationService emailVerifications) {
         this.users = users;
         this.passwords = passwords;
         this.tokens = tokens;
         this.accounts = accounts;
         this.audit = audit;
         this.passwordResets = passwordResets;
+        this.emailVerifications = emailVerifications;
     }
 
     public record Credentials(@NotBlank @Email @Size(max = 254) String email,
@@ -56,6 +60,10 @@ public class AuthController {
 
     public record PasswordResetCompletion(@NotBlank @Size(max = 128) String token,
                                           @NotBlank @Size(min = 12, max = 72) String newPassword) { }
+
+    public record EmailVerificationRequest(@NotBlank @Email @Size(max = 254) String email) { }
+
+    public record EmailVerificationCompletion(@NotBlank @Size(max = 128) String token) { }
 
     public record PasswordResetResponse(String message) { }
 
@@ -73,6 +81,7 @@ public class AuthController {
     @Transactional
     public AccountResponse register(@Valid @RequestBody Credentials credentials) {
         UserAccount account = accounts.create(credentials.email(), credentials.password(), UserAccount.Role.PATIENT);
+        emailVerifications.request(account.getEmail());
         audit.record(account.getId(), "ACCOUNT_REGISTERED", "ACCOUNT", account.getId());
         return AccountResponse.from(account);
     }
@@ -83,6 +92,7 @@ public class AuthController {
         AccountService.validatePassword(credentials.password());
         UserAccount user = users.findByEmail(AccountService.normalize(credentials.email()))
                 .filter(account -> passwords.matches(credentials.password(), account.getPasswordHash()))
+                .filter(UserAccount::isEmailVerified)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials"));
         audit.record(user.getId(), "LOGIN", "ACCOUNT", user.getId());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
@@ -118,6 +128,20 @@ public class AuthController {
     @PostMapping("/password-resets")
     public ResponseEntity<Void> resetPassword(@Valid @RequestBody PasswordResetCompletion request) {
         passwordResets.reset(request.token(), request.newPassword());
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    @PostMapping("/email-verification-requests")
+    public ResponseEntity<PasswordResetResponse> requestEmailVerification(
+            @Valid @RequestBody EmailVerificationRequest request) {
+        emailVerifications.request(request.email());
+        return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(
+                new PasswordResetResponse("If an account exists for that email, verification instructions will be sent."));
+    }
+
+    @PostMapping("/email-verifications")
+    public ResponseEntity<Void> verifyEmail(@Valid @RequestBody EmailVerificationCompletion request) {
+        emailVerifications.verify(request.token());
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 

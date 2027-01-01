@@ -70,6 +70,14 @@ public class AppointmentEmailService {
                         + "\n\nThis link expires in 30 minutes. If you did not request a reset, you can ignore this email.");
     }
 
+    @Async
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void sendEmailVerification(EmailVerificationEmailRequested request) {
+        send(request.recipient(), "Verify your healthcare demo email",
+                "Use this link to verify your email address:\n" + request.verificationLink()
+                        + "\n\nThis link expires in 24 hours. If you did not create an account, you can ignore this email.");
+    }
+
     private void send(UserAccount recipient, String subject, String text) {
         send(recipient.getEmail(), subject, text);
     }
