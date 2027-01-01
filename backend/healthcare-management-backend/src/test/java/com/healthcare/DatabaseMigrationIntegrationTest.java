@@ -37,6 +37,16 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
         jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (1,'patient@example.test','demo','PATIENT')");
         jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (2,'doctor@example.test','demo','DOCTOR')");
         jdbc.update("INSERT INTO doctors (id,name,specialization,user_id) VALUES (1,'Demo Doctor','General',2)");
+        for (String status : List.of("WAITING", "NOTIFIED", "WITHDRAWN")) {
+            jdbc.update("INSERT INTO appointment_waitlist (patient_id,doctor_id,starts_at,status,created_at) " +
+                    "VALUES (1,1,'2030-01-01 09:00:00',?,NOW())", status);
+            assertEquals(status, jdbc.queryForObject("SELECT status FROM appointment_waitlist", String.class));
+            jdbc.update("DELETE FROM appointment_waitlist");
+        }
+        UncategorizedSQLException invalidStatus = assertThrows(UncategorizedSQLException.class, () -> jdbc.update(
+                "INSERT INTO appointment_waitlist (patient_id,doctor_id,starts_at,status,created_at) " +
+                        "VALUES (1,1,'2030-01-01 09:00:00','INVALID',NOW())"));
+        assertEquals(3819, invalidStatus.getSQLException().getErrorCode());
         jdbc.update("INSERT INTO appointments (id,starts_at,status,doctor_id,patient_id) " +
                 "VALUES (1,'2030-01-01 09:00:00','CONFIRMED',1,1)");
         jdbc.update("INSERT INTO notifications (id,user_id,type,resource_id,created_at) " +
@@ -91,6 +101,9 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
         assertEquals("CONFIRMED", jdbc.queryForObject("SELECT status FROM appointments WHERE id=1", String.class));
         assertEquals("UTC", jdbc.queryForObject("SELECT timezone_id FROM doctors WHERE id=1", String.class));
         assertEquals("APPOINTMENT_BOOKED", jdbc.queryForObject("SELECT type FROM notifications WHERE id=1", String.class));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.table_constraints " +
+                "WHERE table_schema=DATABASE() AND table_name='notifications' " +
+                "AND constraint_name='chk_notification_type' AND constraint_type='CHECK'", Integer.class));
         assertEquals(Boolean.TRUE, jdbc.queryForObject("SELECT reminder_in_app_24_hours FROM user_accounts WHERE id=1", Boolean.class));
         assertEquals(Boolean.FALSE, jdbc.queryForObject("SELECT reminder_email_24_hours FROM user_accounts WHERE id=1", Boolean.class));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM appointment_reschedules", Integer.class));

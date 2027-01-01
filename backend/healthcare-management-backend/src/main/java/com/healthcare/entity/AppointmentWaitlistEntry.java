@@ -2,6 +2,8 @@ package com.healthcare.entity;
 
 import jakarta.persistence.*;
 import java.time.Instant;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "appointment_waitlist",
@@ -27,6 +29,7 @@ public class AppointmentWaitlistEntry {
     private Instant startsAt;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(nullable = false, length = 20)
     private Status status;
 
