@@ -12,6 +12,7 @@ import com.healthcare.repository.AppointmentRescheduleRequestRepository;
 import com.healthcare.repository.DoctorRepository;
 import com.healthcare.repository.UserAccountRepository;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.http.HttpStatus;
@@ -124,7 +125,7 @@ public class AppointmentService {
                     && appointment.getStatus() != Appointment.Status.CONFIRMED) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "This appointment cannot be checked in");
             }
-            Instant now = Instant.now();
+            Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
             if (now.isBefore(appointment.getStartsAt().minusSeconds(CHECK_IN_WINDOW_SECONDS))
                     || now.isAfter(appointment.getStartsAt().plusSeconds(CHECK_IN_WINDOW_SECONDS))) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
