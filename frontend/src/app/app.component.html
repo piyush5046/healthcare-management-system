@@ -17,6 +17,7 @@
           <a routerLink="/invoices" routerLinkActive="active"><span class="nav-icon">▤</span> Billing</a>
         }
         <a routerLink="/notifications" routerLinkActive="active"><span class="nav-icon">◇</span> Notifications</a>
+        <a routerLink="/notification-preferences" routerLinkActive="active"><span class="nav-icon">⚙</span> Reminder settings</a>
         @if (account.role === 'ADMIN') {
           <a routerLink="/audit" routerLinkActive="active"><span class="nav-icon">◷</span> Audit events</a>
         }
