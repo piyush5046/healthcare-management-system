@@ -35,6 +35,20 @@ export interface TimeOffBlock { date: string; startMinute: number; endMinute: nu
 export interface TimeOffConflict { id: number; patientId: number; startsAt: string; status: 'SCHEDULED' | 'CONFIRMED' }
 export interface PatientProfile { id: number; name: string; phone: string | null }
 export interface PatientMedicalHistory { allergies: string | null; conditions: string | null }
+export interface PatientMedicalHistoryAccessGrant {
+  id: number;
+  doctorId: number;
+  doctorName: string;
+  grantedAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  status: 'ACTIVE' | 'EXPIRED' | 'REVOKED';
+}
+export interface SharedPatientMedicalHistoryGrant {
+  patientId: number;
+  grantedAt: string;
+  expiresAt: string;
+}
 export interface Appointment {
   id: number;
   patientId: number;

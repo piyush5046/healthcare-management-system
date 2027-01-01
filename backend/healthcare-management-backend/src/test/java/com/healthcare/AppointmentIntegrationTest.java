@@ -29,6 +29,7 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -260,7 +261,7 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
-    void patientMedicalHistoryIsVisibleOnlyToTheAssignedDoctorBeforeAnUpcomingVisit() throws Exception {
+    void patientControlsDoctorMedicalHistoryAccessWithExpiringRevocableGrants() throws Exception {
         String admin = login("admin@example.com", "admin-password-123");
         register("medical-history-patient@example.com");
         register("medical-history-other-patient@example.com");
@@ -301,10 +302,66 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 .andExpect(status().isForbidden());
         mvc.perform(get(historyPath).header("Authorization", "Bearer " + otherDoctor))
                 .andExpect(status().isNotFound());
+        String sharedHistoryPath = "/doctors/me/patients/" + patientId + "/medical-history";
+        mvc.perform(get(sharedHistoryPath).header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isNotFound());
         mvc.perform(get(historyPath).header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isNotFound());
+
+        send(post("/patients/me/medical-history/access-grants"), patient,
+                Map.of("doctorId", doctorId, "durationDays", 91))
+                .andExpect(status().isBadRequest());
+        JsonNode grant = body(send(post("/patients/me/medical-history/access-grants"), patient,
+                Map.of("doctorId", doctorId, "durationDays", 30)).andExpect(status().isCreated()));
+        long grantId = grant.get("id").asLong();
+        Instant expiresAt = Instant.parse(grant.get("expiresAt").asText());
+        assertTrue(expiresAt.isAfter(Instant.now().plusSeconds(29L * 24 * 60 * 60)));
+        assertTrue(expiresAt.isBefore(Instant.now().plusSeconds(31L * 24 * 60 * 60)));
+        assertEquals("ACTIVE", grant.get("status").asText());
+        mvc.perform(get("/patients/me/medical-history/access-grants")
+                        .header("Authorization", "Bearer " + otherPatient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(delete("/patients/me/medical-history/access-grants/" + grantId)
+                        .header("Authorization", "Bearer " + otherPatient))
+                .andExpect(status().isNotFound());
+        send(post("/patients/me/medical-history/access-grants"), patient,
+                Map.of("doctorId", doctorId, "durationDays", 7))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/doctors/me/patient-history-grants").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].patientId").value(patientId));
+        mvc.perform(get(sharedHistoryPath).header("Authorization", "Bearer " + otherDoctor))
+                .andExpect(status().isNotFound());
+        mvc.perform(get(sharedHistoryPath).header("Authorization", "Bearer " + doctor))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.allergies").value("Penicillin"))
                 .andExpect(jsonPath("$.conditions").value("Asthma"))
                 .andExpect(jsonPath("$.patientId").doesNotExist());
+        mvc.perform(get(historyPath).header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.allergies").value("Penicillin"));
+
+        jdbc.update("UPDATE patient_medical_history_access_grants SET expires_at=? WHERE id=?",
+                Timestamp.from(Instant.now().minusSeconds(1)), grantId);
+        mvc.perform(get("/doctors/me/patient-history-grants").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get(sharedHistoryPath).header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isNotFound());
+        mvc.perform(get(historyPath).header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/patients/me/medical-history/access-grants").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("EXPIRED"));
+
+        JsonNode renewedGrant = body(send(post("/patients/me/medical-history/access-grants"), patient,
+                Map.of("doctorId", doctorId, "durationDays", 7)).andExpect(status().isCreated()));
+        long renewedGrantId = renewedGrant.get("id").asLong();
+        mvc.perform(delete("/patients/me/medical-history/access-grants/" + renewedGrantId)
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isNoContent());
+        mvc.perform(delete("/patients/me/medical-history/access-grants/" + renewedGrantId)
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(sharedHistoryPath).header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/patients/me/medical-history/access-grants").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("REVOKED"));
 
         send(put("/patients/me/medical-history"), patient,
                 Map.of("allergies", "Penicillin", "conditions", "Asthma")).andExpect(status().isOk());
@@ -321,11 +378,16 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         List<AuditEvent> historyEvents =
                 auditEvents.findByResourceTypeAndResourceIdOrderByIdAsc("PATIENT_MEDICAL_HISTORY", patientId);
         assertEquals(List.of("MEDICAL_HISTORY_READ", "MEDICAL_HISTORY_UPDATED", "MEDICAL_HISTORY_READ",
-                        "MEDICAL_HISTORY_UPDATED"),
+                        "MEDICAL_HISTORY_READ", "MEDICAL_HISTORY_UPDATED"),
                 historyEvents.stream().map(event -> event.getAction()).toList());
         assertEquals(patientId, historyEvents.get(0).getActorId());
         assertEquals(users.findByEmail("medical-history-doctor@example.com").orElseThrow().getId(),
                 historyEvents.get(2).getActorId());
+        assertEquals(users.findByEmail("medical-history-doctor@example.com").orElseThrow().getId(),
+                historyEvents.get(3).getActorId());
+        assertEquals(List.of("MEDICAL_HISTORY_ACCESS_GRANTED", "MEDICAL_HISTORY_ACCESS_REVOKED"),
+                auditEvents.findByResourceTypeAndResourceIdOrderByIdAsc("MEDICAL_HISTORY_ACCESS_GRANT", renewedGrantId)
+                        .stream().map(AuditEvent::getAction).toList());
     }
 
     @Test

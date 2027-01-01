@@ -4,7 +4,6 @@ import { AuthPage } from './pages/auth.page';
 import { OverviewPage } from './pages/overview.page';
 import { DoctorsPage } from './pages/doctors.page';
 import { AppointmentsPage } from './pages/appointments.page';
-import { ProfilePage } from './pages/profile.page';
 import { InvoicesPage } from './pages/invoices.page';
 import { NotificationsPage } from './pages/notifications.page';
 import { AuditPage } from './pages/audit.page';
@@ -22,7 +21,8 @@ export const routes: Routes = [
   { path: 'appointments', component: AppointmentsPage, canActivate: [authGuard] },
   { path: 'availability', component: AvailabilityPage, canActivate: [authGuard, roleGuard('DOCTOR')] },
   { path: 'doctor/reviews', component: DoctorReviewsPage, canActivate: [authGuard, roleGuard('DOCTOR')] },
-  { path: 'profile', component: ProfilePage, canActivate: [authGuard, roleGuard('PATIENT')] },
+  { path: 'doctor/shared-medical-history', loadComponent: () => import('./pages/shared-medical-history.page').then(m => m.SharedMedicalHistoryPage), canActivate: [authGuard, roleGuard('DOCTOR')] },
+  { path: 'profile', loadComponent: () => import('./pages/profile.page').then(m => m.ProfilePage), canActivate: [authGuard, roleGuard('PATIENT')] },
   { path: 'invoices', component: InvoicesPage, canActivate: [authGuard, roleGuard('PATIENT', 'ADMIN')] },
   { path: 'notifications', component: NotificationsPage, canActivate: [authGuard] },
   { path: 'notification-preferences', component: NotificationPreferencesPage, canActivate: [authGuard] },

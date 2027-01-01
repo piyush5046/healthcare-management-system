@@ -32,7 +32,8 @@ incorrect.
 - Patient and doctor appointment lists can be filtered by status and local date
   range.
 - Admin-managed demo invoices, in-app notifications and searchable audit events,
-  including patient, appointment, medical-history and invoice reads.
+  including patient, appointment, medical-history and invoice reads; patients
+  can grant and revoke time-limited doctor access to their history.
 - Role-specific frontend for patients, doctors, and administrators.
 
 All self-registered accounts have the `PATIENT` role. Full medical records,
@@ -255,12 +256,24 @@ API endpoints (base URL `http://localhost:8080/api`):
   up to 2000 characters, for example
   `{"allergies":"Penicillin","conditions":"Asthma"}`. Use empty strings or
   `null` to clear a field. Reads and changes are audited without recording the
-  medical values. An assigned doctor can also read the history only before an
-  upcoming appointment; that access is recorded against the patient history.
+  medical values.
+- `GET /patients/me/medical-history/access-grants`: patient only; lists each
+  doctor permission as active, expired or revoked.
+- `POST /patients/me/medical-history/access-grants`: patient only; grant a
+  doctor profile access using `{"doctorId":1,"durationDays":30}`. Durations
+  from 1 through 90 days are accepted; the profile offers 7, 30 and 90 days.
+  Duplicate active grants are rejected. Grant and revoke actions are audited.
+- `DELETE /patients/me/medical-history/access-grants/{grantId}`: patient only;
+  revokes an owned grant immediately. Repeating a revoke is safe.
 - `POST /doctors`: admin only, creates a doctor account and profile; body
   `{"email":"doctor@example.com","password":"a-long-password","name":"Demo Doctor","specialization":"General"}`.
 - `GET /doctors`: authenticated doctor directory. Each doctor includes a
   `timezone` IANA time-zone ID.
+- `GET /doctors/me/patient-history-grants`: doctor only; lists patient IDs and
+  expirations for active shares, without exposing medical details.
+- `GET /doctors/me/patients/{patientId}/medical-history`: doctor only; returns
+  history only while the patient has an active grant. Successful reads are
+  audited without recording clinical values.
 - `GET /doctors/{id}/reviews`: authenticated users can list the doctor's latest
   visible verified reviews and any public doctor responses. Patient identities
   are not included.
@@ -322,10 +335,11 @@ API endpoints (base URL `http://localhost:8080/api`):
   per slot. Existing doctors start
   with no availability and must set their schedules before new bookings.
 - `GET /appointments/{id}/medical-history`: assigned doctor only, for an
-  upcoming scheduled or confirmed appointment. Returns only the patient's
-  allergies and ongoing conditions; past or terminal appointments are not
-  eligible. Successful access is audited without recording those values. Use
-  synthetic data only.
+  upcoming scheduled or confirmed appointment, and only while the patient has
+  granted that doctor active access. Returns only the patient's allergies and
+  ongoing conditions; past or terminal appointments are not eligible.
+  Successful access is audited without recording those values. Use synthetic
+  data only.
 - `GET /appointments`: patients see their own, doctors see theirs, and admins
   see all.
 - `GET /appointments/{id}/review`: patient only; returns that patient's review
@@ -411,7 +425,8 @@ API endpoints (base URL `http://localhost:8080/api`):
   `resourceId`, `from`, and `through` filters. Action and resource-type filters
   are case-insensitive substring matches; date filters accept ISO-8601 instants.
   The demo records successful registration and login, patient profile and
-  medical-history reads and updates, appointment and invoice reads and changes,
+  medical-history reads, updates and sharing grants/revocations, appointment
+  and invoice reads and changes,
   doctor review response changes, note and prescription creation and reads,
   availability and time-off changes, email verification and password updates.
   Events contain identifiers, actions and timestamps, not clinical content or

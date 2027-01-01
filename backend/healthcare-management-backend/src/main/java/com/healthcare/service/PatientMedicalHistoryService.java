@@ -20,13 +20,16 @@ public class PatientMedicalHistoryService {
     private final UserAccountRepository users;
     private final AppointmentRepository appointments;
     private final AuditService audit;
+    private final PatientMedicalHistoryAccessService access;
 
     public PatientMedicalHistoryService(PatientMedicalHistoryRepository histories, UserAccountRepository users,
-                                        AppointmentRepository appointments, AuditService audit) {
+                                        AppointmentRepository appointments, AuditService audit,
+                                        PatientMedicalHistoryAccessService access) {
         this.histories = histories;
         this.users = users;
         this.appointments = appointments;
         this.audit = audit;
+        this.access = access;
     }
 
     public record HistoryResponse(String allergies, String conditions) { }
@@ -76,8 +79,18 @@ public class PatientMedicalHistoryService {
                     "Medical history is available only before an upcoming appointment");
         }
         Long patientId = appointment.getPatient().getId();
+        access.requireActiveGrant(patientId, (Long) auth.getPrincipal());
         HistoryResponse response = readHistory(patientId);
         audit.record((Long) auth.getPrincipal(), "MEDICAL_HISTORY_READ", "PATIENT_MEDICAL_HISTORY", patientId);
+        return response;
+    }
+
+    @Transactional
+    public HistoryResponse forSharedPatient(Long patientId, Authentication auth) {
+        Long doctorUserId = (Long) auth.getPrincipal();
+        access.requireActiveGrant(patientId, doctorUserId);
+        HistoryResponse response = readHistory(patientId);
+        audit.record(doctorUserId, "MEDICAL_HISTORY_READ", "PATIENT_MEDICAL_HISTORY", patientId);
         return response;
     }
 
