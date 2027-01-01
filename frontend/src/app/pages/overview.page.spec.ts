@@ -25,6 +25,9 @@ describe('overview page', () => {
         { id: 1, name: 'Dr. Alex', specialization: 'General', timezone: 'UTC' },
         { id: 2, name: 'Dr. Sam', specialization: 'Cardiology', timezone: 'UTC' },
       ]);
+      if (path === '/care-overview') return of({
+        upcomingAppointments: [], recentResults: [], recentSummaries: [], openTasks: [],
+      });
       return of([]);
     });
     TestBed.configureTestingModule({
@@ -154,5 +157,79 @@ describe('overview page', () => {
     expect(root.textContent).toContain('Recent appointments');
     expect(root.textContent).not.toContain('Appointment outcomes');
     expect(root.querySelector('input[name="adminFromDate"]')).toBeNull();
+  });
+
+  it('shows patients appointments, results, summaries, and open tasks together', async () => {
+    auth.account.set({ id: 7, email: 'patient@example.test', role: 'PATIENT' });
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of(appointments);
+      if (path === '/doctors') return of([{ id: 1, name: 'Dr. Alex', specialization: 'General', timezone: 'UTC' }]);
+      if (path === '/care-overview') return of({
+        upcomingAppointments: [{
+          id: 31, doctorId: 1, doctorName: 'Dr. Alex', startsAt: '2090-01-05T10:00:00Z', status: 'CONFIRMED',
+        }],
+        recentResults: [{
+          id: 9, appointmentId: 30, testName: 'Synthetic panel',
+          result: 'Synthetic result', resultedAt: '2090-01-04T10:00:00Z',
+        }],
+        recentSummaries: [{
+          appointmentId: 30, summary: 'Synthetic visit summary',
+          followUpInstructions: 'Synthetic instructions', followUpDate: null,
+          updatedAt: '2090-01-03T10:00:00Z',
+        }],
+        openTasks: [{
+          id: 11, appointmentId: 30, title: 'Review care plan', description: null,
+          dueDate: '2090-01-06', status: 'OPEN', createdAt: '2090-01-02T10:00:00Z',
+          updatedAt: '2090-01-02T10:00:00Z', completedAt: null,
+        }],
+      });
+      return of([]);
+    });
+    const fixture = TestBed.createComponent(OverviewPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+
+    expect(root.textContent).toContain('Your care overview');
+    expect(root.textContent).toContain('Dr. Alex');
+    expect(root.textContent).toContain('Synthetic result');
+    expect(root.textContent).toContain('Synthetic visit summary');
+    expect(root.textContent).toContain('Review care plan');
+    expect(root.querySelector('a[href*="appointmentId=31"]')).not.toBeNull();
+    expect(root.querySelector('a[href*="appointmentId=30"]')).not.toBeNull();
+  });
+
+  it('shows doctors follow-up tasks needing help or overdue', async () => {
+    auth.account.set({ id: 3, email: 'doctor@example.test', role: 'DOCTOR' });
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of(appointments);
+      if (path === '/doctors') return of([]);
+      if (path === '/doctor/follow-up-task-queue') return of([
+        {
+          id: 21, appointmentId: 41, patientId: 8, title: 'Review requested',
+          description: null, dueDate: '2090-01-06', status: 'NEEDS_HELP', overdue: false,
+          createdAt: '2090-01-02T10:00:00Z', updatedAt: '2090-01-02T10:00:00Z', completedAt: null,
+        },
+        {
+          id: 22, appointmentId: 42, patientId: 9, title: 'Past-due task',
+          description: 'Synthetic details', dueDate: '2090-01-01', status: 'OPEN', overdue: true,
+          createdAt: '2090-01-02T10:00:00Z', updatedAt: '2090-01-02T10:00:00Z', completedAt: null,
+        },
+      ]);
+      return of([]);
+    });
+    const fixture = TestBed.createComponent(OverviewPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+
+    expect(root.textContent).toContain('Needs attention');
+    expect(root.textContent).toContain('Review requested');
+    expect(root.textContent).toContain('Needs help');
+    expect(root.textContent).toContain('Past-due task');
+    expect(root.textContent).toContain('Overdue');
+    expect(root.querySelector('a[href*="appointmentId=41"]')).not.toBeNull();
   });
 });

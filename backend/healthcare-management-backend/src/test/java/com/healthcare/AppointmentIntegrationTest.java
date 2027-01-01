@@ -921,6 +921,75 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
+    void careOverviewAggregatesPatientVisitsAndDoctorFollowUpQueue() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("overview-patient@example.com");
+        register("overview-other-patient@example.com");
+        String patient = login("overview-patient@example.com", "patient-password-123");
+        String otherPatient = login("overview-other-patient@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "overview-doctor@example.com", "password", "overview-doctor-password-123",
+                "name", "Overview Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("overview-doctor@example.com", "overview-doctor-password-123");
+        allowAllWeek(doctor);
+
+        Instant startsAt = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        long completedAppointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        long upcomingAppointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.plusSeconds(1800).toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        send(patch("/appointments/" + completedAppointmentId + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        send(patch("/appointments/" + completedAppointmentId + "/status"), doctor, Map.of("status", "COMPLETED"))
+                .andExpect(status().isOk());
+
+        String labOrdersPath = "/appointments/" + completedAppointmentId + "/lab-orders";
+        JsonNode labOrder = body(send(post(labOrdersPath), doctor,
+                Map.of("testName", "Synthetic panel")).andExpect(status().isCreated()));
+        send(put(labOrdersPath + "/" + labOrder.get("id").asLong() + "/result"), doctor,
+                Map.of("result", "Synthetic result")).andExpect(status().isOk());
+        send(put("/appointments/" + completedAppointmentId + "/visit-summary"), doctor,
+                Map.of("summary", "Synthetic visit summary", "followUpInstructions", "Synthetic instructions"))
+                .andExpect(status().isOk());
+
+        String taskPath = "/appointments/" + completedAppointmentId + "/follow-up-tasks";
+        LocalDate dueDate = LocalDate.now(ZoneOffset.UTC).plusDays(2);
+        JsonNode overdueTask = body(send(post(taskPath), doctor,
+                Map.of("title", "Overdue task", "dueDate", dueDate.toString())).andExpect(status().isCreated()));
+        JsonNode helpTask = body(send(post(taskPath), doctor,
+                Map.of("title", "Needs help task", "dueDate", dueDate.toString())).andExpect(status().isCreated()));
+        send(patch(taskPath + "/" + helpTask.get("id").asLong() + "/status"), patient,
+                Map.of("status", "NEEDS_HELP")).andExpect(status().isOk());
+        jdbc.update("UPDATE follow_up_tasks SET due_date=? WHERE id=?",
+                LocalDate.now(ZoneOffset.UTC).minusDays(1), overdueTask.get("id").asLong());
+
+        JsonNode patientOverview = body(mvc.perform(get("/care-overview")
+                .header("Authorization", "Bearer " + patient)).andExpect(status().isOk()));
+        assertEquals(upcomingAppointmentId, patientOverview.at("/upcomingAppointments/0/id").asLong());
+        assertEquals("Overview Doctor", patientOverview.at("/upcomingAppointments/0/doctorName").asText());
+        assertEquals("Synthetic result", patientOverview.at("/recentResults/0/result").asText());
+        assertEquals("Synthetic visit summary", patientOverview.at("/recentSummaries/0/summary").asText());
+        assertEquals(2, patientOverview.path("openTasks").size());
+
+        JsonNode doctorQueue = body(mvc.perform(get("/doctor/follow-up-task-queue")
+                .header("Authorization", "Bearer " + doctor)).andExpect(status().isOk()));
+        assertEquals(2, doctorQueue.size());
+        assertEquals("NEEDS_HELP", doctorQueue.get(0).path("status").asText());
+        assertTrue(doctorQueue.get(1).path("overdue").asBoolean());
+        mvc.perform(get("/doctor/follow-up-task-queue").header("Authorization", "Bearer " + otherPatient))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/care-overview").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isForbidden());
+        JsonNode otherPatientOverview = body(mvc.perform(get("/care-overview")
+                .header("Authorization", "Bearer " + otherPatient)).andExpect(status().isOk()));
+        assertEquals(0, otherPatientOverview.path("recentResults").size());
+        assertEquals(0, otherPatientOverview.path("openTasks").size());
+    }
+
+    @Test
     void appointmentRemindersAreIdempotentAndFollowRescheduledAppointments() throws Exception {
         String admin = login("admin@example.com", "admin-password-123");
         register("reminder-patient@example.com");

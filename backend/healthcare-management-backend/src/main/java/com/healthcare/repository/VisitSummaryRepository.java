@@ -14,6 +14,10 @@ import org.springframework.data.repository.query.Param;
 public interface VisitSummaryRepository extends JpaRepository<VisitSummary, Long> {
     Optional<VisitSummary> findByAppointmentId(Long appointmentId);
 
+    @Query("select summary from VisitSummary summary join fetch summary.appointment appointment " +
+            "where appointment.patient.id = :patientId order by summary.updatedAt desc, summary.id desc")
+    List<VisitSummary> findRecentForPatient(@Param("patientId") Long patientId, Pageable pageable);
+
     @Query("select summary.id from VisitSummary summary where summary.followUpDate is not null " +
             "and summary.followUpDate <= :date and summary.followUpReminderSentAt is null " +
             "order by summary.followUpDate, summary.id")

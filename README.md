@@ -28,6 +28,8 @@ incorrect.
   assigned doctor, with patient alerts and audited result publication/corrections.
 - Doctor-authored follow-up tasks for completed visits, with due-date reminders;
   patients can mark them complete or request help, and doctors can reopen them.
+- Patient care overview with upcoming appointments, recent lab results and visit
+  summaries, plus open tasks; doctors get a queue of tasks needing help or overdue.
 - Doctor-managed weekly availability in an IANA time zone, date-specific time off, and a
   patient-facing list of open 30-minute slots.
 - Time-off conflict review and in-app notices for affected patients.
@@ -359,6 +361,12 @@ API endpoints (base URL `http://localhost:8080/api`):
   events.
 - `GET /appointments`: patients see their own, doctors see theirs, and admins
   see all. Responses include `checkedInAt` when the patient has checked in.
+- `GET /care-overview`: patient only; returns up to five upcoming visits, five
+  recent published lab results, five recent visit summaries, and ten open or
+  help-requested follow-up tasks. The response is scoped to the signed-in patient.
+- `GET /doctor/follow-up-task-queue`: doctor only; returns up to 50 tasks for
+  the assigned doctor's patients that are marked `NEEDS_HELP` or still `OPEN`
+  after their UTC due date. Results are scoped to the signed-in doctor.
 - `POST /appointments/{id}/check-in`: owning patient only; check in to a scheduled
   or confirmed visit from 30 minutes before through 30 minutes after its start.
   Repeated check-in requests are idempotent. The assigned doctor receives an

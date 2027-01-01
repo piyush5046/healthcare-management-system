@@ -14,6 +14,23 @@ import org.springframework.data.repository.query.Param;
 public interface FollowUpTaskRepository extends JpaRepository<FollowUpTask, Long> {
     List<FollowUpTask> findByAppointmentIdOrderByDueDateAscIdAsc(Long appointmentId);
 
+    @Query("select task from FollowUpTask task join fetch task.appointment appointment " +
+            "where appointment.patient.id = :patientId and task.status in :statuses " +
+            "order by task.dueDate, task.id")
+    List<FollowUpTask> findActiveForPatient(@Param("patientId") Long patientId,
+                                            @Param("statuses") List<FollowUpTask.Status> statuses,
+                                            Pageable pageable);
+
+    @Query("select task from FollowUpTask task join fetch task.appointment appointment " +
+            "where appointment.doctor.user.id = :doctorUserId and (task.status = :needsHelp " +
+            "or (task.status = :open and task.dueDate < :today)) " +
+            "order by case when task.status = :needsHelp then 0 else 1 end, task.dueDate, task.id")
+    List<FollowUpTask> findDoctorQueue(@Param("doctorUserId") Long doctorUserId,
+                                       @Param("needsHelp") FollowUpTask.Status needsHelp,
+                                       @Param("open") FollowUpTask.Status open,
+                                       @Param("today") LocalDate today,
+                                       Pageable pageable);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select task from FollowUpTask task where task.id = :taskId and task.appointment.id = :appointmentId")
     Optional<FollowUpTask> findByIdAndAppointmentIdForUpdate(@Param("taskId") Long taskId,
