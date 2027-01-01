@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.verify;
 
@@ -74,6 +75,69 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         if (!users.existsByEmail("admin@example.com")) {
             users.save(new UserAccount("admin@example.com", passwords.encode("admin-password-123"), UserAccount.Role.ADMIN));
         }
+    }
+
+    @Test
+    void patientsCanReviewOnlyTheirCompletedAppointmentsAndDirectoryShowsRatings() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("review-patient@example.com");
+        register("review-other@example.com");
+        String patient = login("review-patient@example.com", "patient-password-123");
+        String other = login("review-other@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "review-doctor@example.com", "password", "review-doctor-password-123",
+                "name", "Review Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("review-doctor@example.com", "review-doctor-password-123");
+        allowAllWeek(doctor);
+
+        Instant firstSlot = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        long firstAppointment = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", firstSlot.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        long secondAppointment = body(send(post("/appointments"), other,
+                Map.of("doctorId", doctorId, "startsAt", firstSlot.plusSeconds(1800).toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        String firstReviewPath = "/appointments/" + firstAppointment + "/review";
+        String secondReviewPath = "/appointments/" + secondAppointment + "/review";
+
+        send(post(firstReviewPath), patient, Map.of("rating", 5)).andExpect(status().isConflict());
+        mvc.perform(get(firstReviewPath).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isNoContent());
+        send(post(firstReviewPath), other, Map.of("rating", 5)).andExpect(status().isNotFound());
+        send(post(firstReviewPath), doctor, Map.of("rating", 5)).andExpect(status().isForbidden());
+        send(patch("/appointments/" + firstAppointment + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        send(patch("/appointments/" + firstAppointment + "/status"), doctor, Map.of("status", "COMPLETED"))
+                .andExpect(status().isOk());
+        send(patch("/appointments/" + secondAppointment + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        send(patch("/appointments/" + secondAppointment + "/status"), doctor, Map.of("status", "COMPLETED"))
+                .andExpect(status().isOk());
+
+        send(post(firstReviewPath), patient, Map.of("rating", 0)).andExpect(status().isBadRequest());
+        send(post(firstReviewPath), patient, Map.of("rating", 5, "comment", "  Helpful visit  "))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.rating").value(5))
+                .andExpect(jsonPath("$.comment").value("Helpful visit"));
+        send(post(firstReviewPath), patient, Map.of("rating", 4)).andExpect(status().isConflict());
+        send(post(secondReviewPath), other, Map.of("rating", 4, "comment", "x".repeat(1001)))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(firstReviewPath).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.rating").value(5));
+        mvc.perform(get(firstReviewPath).header("Authorization", "Bearer " + other))
+                .andExpect(status().isNotFound());
+        send(post(secondReviewPath), other, Map.of("rating", 3)).andExpect(status().isCreated());
+
+        JsonNode doctorRows = body(mvc.perform(get("/doctors").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()));
+        JsonNode doctorSummary = null;
+        for (JsonNode row : doctorRows) {
+            if (row.get("id").asLong() == doctorId) doctorSummary = row;
+        }
+        assertNotNull(doctorSummary);
+        assertEquals(4.0, doctorSummary.get("averageRating").asDouble());
+        assertEquals(2, doctorSummary.get("reviewCount").asInt());
     }
 
     @Test

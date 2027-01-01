@@ -32,7 +32,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
     @Test
     void upgradesLegacySchemaWithoutLosingData() {
         Assumptions.assumeTrue(System.getenv("HEALTHCARE_MYSQL_TEST_URL") != null);
-        assertEquals(9, flyway.info().applied().length);
+        assertEquals(10, flyway.info().applied().length);
 
         jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (1,'patient@example.test','demo','PATIENT')");
         jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (2,'doctor@example.test','demo','DOCTOR')");
@@ -71,12 +71,15 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
         jdbc.execute("ALTER TABLE user_accounts DROP COLUMN reminder_in_app_24_hours, " +
                 "DROP COLUMN reminder_email_24_hours, DROP COLUMN reminder_in_app_1_hour, " +
                 "DROP COLUMN reminder_email_1_hour");
-        jdbc.update("DELETE FROM flyway_schema_history WHERE version IN ('5','6','7','8','9')");
+        jdbc.update("DELETE FROM flyway_schema_history WHERE version IN ('5','6','7','8','9','10')");
         jdbc.execute("DROP TABLE appointment_waitlist");
+        jdbc.execute("DROP TABLE doctor_reviews");
         jdbc.execute("ALTER TABLE appointments MODIFY COLUMN status " +
                 "ENUM('SCHEDULED','CONFIRMED','COMPLETED','CANCELLED') NOT NULL");
         assertNotificationRejected("APPOINTMENT_REMINDER_24_HOURS");
-        assertEquals(5, flyway.migrate().migrationsExecuted);
+        assertEquals(6, flyway.migrate().migrationsExecuted);
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables " +
+                "WHERE table_schema=DATABASE() AND table_name='doctor_reviews'", Integer.class));
         assertEquals("CONFIRMED", jdbc.queryForObject("SELECT status FROM appointments WHERE id=1", String.class));
         jdbc.update("UPDATE appointments SET status='NO_SHOW' WHERE id=1");
         assertEquals("NO_SHOW", jdbc.queryForObject("SELECT status FROM appointments WHERE id=1", String.class));
@@ -90,6 +93,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
         jdbc.execute("DROP TABLE appointment_reschedule_requests");
         jdbc.execute("DROP TABLE appointment_reschedules");
         jdbc.execute("DROP TABLE appointment_reminders");
+        jdbc.execute("DROP TABLE doctor_reviews");
         jdbc.execute("ALTER TABLE user_accounts DROP COLUMN reminder_in_app_24_hours, " +
                 "DROP COLUMN reminder_email_24_hours, DROP COLUMN reminder_in_app_1_hour, " +
                 "DROP COLUMN reminder_email_1_hour");
@@ -109,7 +113,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
 
         Flyway upgrade = Flyway.configure().dataSource(dataSource).baselineVersion("0")
                 .baselineOnMigrate(true).load();
-        assertEquals(9, upgrade.migrate().migrationsExecuted);
+        assertEquals(10, upgrade.migrate().migrationsExecuted);
         assertEquals(0, upgrade.migrate().migrationsExecuted);
         assertEquals("CONFIRMED", jdbc.queryForObject("SELECT status FROM appointments WHERE id=1", String.class));
         jdbc.update("UPDATE appointments SET status='NO_SHOW' WHERE id=1");

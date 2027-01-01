@@ -4,7 +4,15 @@ export type AppointmentStatus = 'SCHEDULED' | 'CONFIRMED' | 'COMPLETED' | 'CANCE
 export interface Account { id: number; email: string; role: Role }
 export interface Credentials { email: string; password: string }
 export interface TokenResponse { accessToken: string; tokenType: string; expiresIn: number }
-export interface Doctor { id: number; name: string; specialization: string; timezone: string }
+export interface Doctor {
+  id: number;
+  name: string;
+  specialization: string;
+  timezone: string;
+  averageRating?: number;
+  reviewCount?: number;
+}
+export interface DoctorReview { id: number; rating: number; comment: string | null; createdAt: string }
 export type DayOfWeek = 'MONDAY' | 'TUESDAY' | 'WEDNESDAY' | 'THURSDAY' | 'FRIDAY' | 'SATURDAY' | 'SUNDAY';
 export interface AvailabilityWindow { day: DayOfWeek; startMinute: number; endMinute: number }
 export interface AvailabilitySchedule { timezone: string; windows: AvailabilityWindow[] }
