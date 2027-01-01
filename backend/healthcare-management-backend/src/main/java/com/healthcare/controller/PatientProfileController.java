@@ -37,8 +37,11 @@ public class PatientProfileController {
 
     @GetMapping
     public ProfileResponse get(Authentication auth) {
-        return profiles.findById((Long) auth.getPrincipal()).map(ProfileResponse::from)
+        Long id = (Long) auth.getPrincipal();
+        PatientProfile profile = profiles.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        audit.record(id, "PROFILE_READ", "PATIENT", id);
+        return ProfileResponse.from(profile);
     }
 
     @PutMapping

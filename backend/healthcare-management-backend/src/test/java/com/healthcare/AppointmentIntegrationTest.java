@@ -16,6 +16,7 @@ import static org.mockito.Mockito.verify;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.healthcare.entity.AuditEvent;
 import com.healthcare.entity.UserAccount;
 import com.healthcare.entity.Notification;
 import com.healthcare.repository.NotificationRepository;
@@ -303,9 +304,6 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 Map.of("allergies", "Penicillin", "conditions", "Asthma")).andExpect(status().isOk());
         send(put("/patients/me/medical-history"), patient,
                 Map.of("allergies", "Penicillin", "conditions", "Asthma, hypertension")).andExpect(status().isOk());
-        List<String> historyActions = auditEvents.findByResourceTypeAndResourceIdOrderByIdAsc(
-                        "PATIENT_MEDICAL_HISTORY", patientId).stream().map(event -> event.getAction()).toList();
-        assertEquals(List.of("MEDICAL_HISTORY_UPDATED", "MEDICAL_HISTORY_UPDATED"), historyActions);
 
         send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "CONFIRMED"))
                 .andExpect(status().isOk());
@@ -313,6 +311,39 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 .andExpect(status().isOk());
         mvc.perform(get(historyPath).header("Authorization", "Bearer " + doctor))
                 .andExpect(status().isConflict());
+
+        List<AuditEvent> historyEvents =
+                auditEvents.findByResourceTypeAndResourceIdOrderByIdAsc("PATIENT_MEDICAL_HISTORY", patientId);
+        assertEquals(List.of("MEDICAL_HISTORY_READ", "MEDICAL_HISTORY_UPDATED", "MEDICAL_HISTORY_READ",
+                        "MEDICAL_HISTORY_UPDATED"),
+                historyEvents.stream().map(event -> event.getAction()).toList());
+        assertEquals(patientId, historyEvents.get(0).getActorId());
+        assertEquals(users.findByEmail("medical-history-doctor@example.com").orElseThrow().getId(),
+                historyEvents.get(2).getActorId());
+    }
+
+    @Test
+    void successfulPatientProfileReadsAreAudited() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("profile-audit@example.com");
+        String patient = login("profile-audit@example.com", "patient-password-123");
+        long patientId = users.findByEmail("profile-audit@example.com").orElseThrow().getId();
+
+        mvc.perform(get("/patients/me").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isNotFound());
+        send(put("/patients/me"), patient, Map.of("name", "Audit Test Patient", "phone", "555-0101"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/patients/me").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("Audit Test Patient"));
+
+        List<AuditEvent> profileEvents =
+                auditEvents.findByResourceTypeAndResourceIdOrderByIdAsc("PATIENT", patientId);
+        assertEquals(List.of("PROFILE_UPDATED", "PROFILE_READ"),
+                profileEvents.stream().map(event -> event.getAction()).toList());
+        assertEquals(patientId, profileEvents.get(1).getActorId());
+        mvc.perform(get("/audit-events").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.action == 'PROFILE_READ')]").isNotEmpty());
     }
 
     @Test
