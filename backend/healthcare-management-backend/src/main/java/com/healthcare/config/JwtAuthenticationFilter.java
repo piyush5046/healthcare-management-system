@@ -1,6 +1,7 @@
 package com.healthcare.config;
 
 import com.healthcare.repository.UserAccountRepository;
+import com.healthcare.service.RefreshTokenService;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -16,10 +17,13 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final TokenService tokens;
     private final UserAccountRepository users;
+    private final RefreshTokenService refreshTokens;
 
-    public JwtAuthenticationFilter(TokenService tokens, UserAccountRepository users) {
+    public JwtAuthenticationFilter(TokenService tokens, UserAccountRepository users,
+                                   RefreshTokenService refreshTokens) {
         this.tokens = tokens;
         this.users = users;
+        this.refreshTokens = refreshTokens;
     }
 
     @Override
@@ -28,7 +32,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 && (request.getRequestURI().endsWith("/auth/password-reset-requests")
                 || request.getRequestURI().endsWith("/auth/password-resets")
                 || request.getRequestURI().endsWith("/auth/email-verification-requests")
-                || request.getRequestURI().endsWith("/auth/email-verifications"));
+                || request.getRequestURI().endsWith("/auth/email-verifications")
+                || request.getRequestURI().endsWith("/auth/refresh")
+                || request.getRequestURI().endsWith("/auth/logout"));
     }
 
     @Override
@@ -45,6 +51,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
             users.findById(claims.userId())
                     .filter(user -> user.getTokenVersion() == claims.version())
+                    .filter(user -> claims.sessionId() == null
+                            || refreshTokens.hasActiveFamily(claims.sessionId(), user.getId()))
                     .ifPresent(user -> {
                         var authentication = new UsernamePasswordAuthenticationToken(
                                 user.getId(), null, List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole())));

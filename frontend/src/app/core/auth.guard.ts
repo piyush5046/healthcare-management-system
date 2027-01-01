@@ -3,9 +3,12 @@ import { CanActivateFn, Router } from '@angular/router';
 import { AuthService } from './auth.service';
 import { Role } from './models';
 
-export const authGuard: CanActivateFn = () => {
+export const authGuard: CanActivateFn = async () => {
   const auth = inject(AuthService);
-  return auth.account() ? true : inject(Router).createUrlTree(['/login']);
+  const router = inject(Router);
+  if (auth.account()) return true;
+  const restored = await auth.restoreSession();
+  return restored ? true : router.createUrlTree(['/login']);
 };
 
 export function roleGuard(...roles: Role[]): CanActivateFn {

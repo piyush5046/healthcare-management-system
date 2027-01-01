@@ -8,12 +8,19 @@ import com.healthcare.service.AuditService;
 import com.healthcare.service.AuthRateLimitService;
 import com.healthcare.service.EmailVerificationService;
 import com.healthcare.service.PasswordResetService;
+import com.healthcare.service.RefreshTokenService;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.net.URI;
+import java.util.Locale;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseCookie;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -30,6 +37,8 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/auth")
 public class AuthController {
+    private static final String REFRESH_COOKIE_NAME = "refresh_token";
+    private static final String REFRESH_COOKIE_PATH = "/api/auth";
     private final UserAccountRepository users;
     private final PasswordEncoder passwords;
     private final TokenService tokens;
@@ -38,10 +47,16 @@ public class AuthController {
     private final PasswordResetService passwordResets;
     private final EmailVerificationService emailVerifications;
     private final AuthRateLimitService authRateLimits;
+    private final RefreshTokenService refreshTokens;
+    private final boolean refreshCookieSecure;
+    private final String frontendOrigin;
 
     public AuthController(UserAccountRepository users, PasswordEncoder passwords, TokenService tokens,
                           AccountService accounts, AuditService audit, PasswordResetService passwordResets,
-                          EmailVerificationService emailVerifications, AuthRateLimitService authRateLimits) {
+                          EmailVerificationService emailVerifications, AuthRateLimitService authRateLimits,
+                          RefreshTokenService refreshTokens,
+                          @Value("${app.auth.refresh-cookie-secure:true}") boolean refreshCookieSecure,
+                          @Value("${app.frontend-url}") String frontendUrl) {
         this.users = users;
         this.passwords = passwords;
         this.tokens = tokens;
@@ -50,6 +65,9 @@ public class AuthController {
         this.passwordResets = passwordResets;
         this.emailVerifications = emailVerifications;
         this.authRateLimits = authRateLimits;
+        this.refreshTokens = refreshTokens;
+        this.refreshCookieSecure = refreshCookieSecure;
+        this.frontendOrigin = originOf(frontendUrl);
     }
 
     public record Credentials(@NotBlank @Email @Size(max = 254) String email,
@@ -107,8 +125,38 @@ public class AuthController {
         }
         authRateLimits.clearFailedLogin(credentials.email());
         audit.record(user.getId(), "LOGIN", "ACCOUNT", user.getId());
+        refreshTokens.revoke(refreshTokenFrom(request));
+        RefreshTokenService.Session session = refreshTokens.createSession(user);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(new TokenResponse(tokens.issue(user), "Bearer", 900));
+                .header(HttpHeaders.SET_COOKIE, refreshCookie(session.refreshToken()).toString())
+                .body(new TokenResponse(tokens.issue(user, session.familyId()), "Bearer", 900));
+    }
+
+    @PostMapping("/refresh")
+    public ResponseEntity<TokenResponse> refresh(HttpServletRequest request) {
+        validateOrigin(request);
+        authRateLimits.checkTokenRedemption(request.getRemoteAddr());
+        String refreshToken = refreshTokenFrom(request);
+        if (refreshToken == null) {
+            return ResponseEntity.noContent().cacheControl(CacheControl.noStore())
+                    .header(HttpHeaders.SET_COOKIE, clearRefreshCookie().toString()).build();
+        }
+        RefreshTokenService.Session session = refreshTokens.rotate(refreshToken).orElse(null);
+        if (session == null) {
+            return ResponseEntity.noContent().cacheControl(CacheControl.noStore())
+                    .header(HttpHeaders.SET_COOKIE, clearRefreshCookie().toString()).build();
+        }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.SET_COOKIE, refreshCookie(session.refreshToken()).toString())
+                .body(new TokenResponse(tokens.issue(session.user(), session.familyId()), "Bearer", 900));
+    }
+
+    @PostMapping("/logout")
+    public ResponseEntity<Void> logout(HttpServletRequest request) {
+        validateOrigin(request);
+        refreshTokens.revoke(refreshTokenFrom(request));
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.SET_COOKIE, clearRefreshCookie().toString()).build();
     }
 
     @PostMapping("/change-password")
@@ -125,8 +173,10 @@ public class AuthController {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         }
         passwordResets.invalidateForUser(user.getId());
+        refreshTokens.revokeAllForUser(user.getId());
         audit.record(user.getId(), "PASSWORD_CHANGED", "ACCOUNT", user.getId());
-        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.SET_COOKIE, clearRefreshCookie().toString()).build();
     }
 
     @PostMapping("/password-reset-requests")
@@ -143,7 +193,8 @@ public class AuthController {
                                               HttpServletRequest request) {
         authRateLimits.checkTokenRedemption(request.getRemoteAddr());
         passwordResets.reset(resetRequest.token(), resetRequest.newPassword());
-        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.SET_COOKIE, clearRefreshCookie().toString()).build();
     }
 
     @PostMapping("/email-verification-requests")
@@ -170,4 +221,51 @@ public class AuthController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
     }
 
+    private String refreshTokenFrom(HttpServletRequest request) {
+        Cookie[] cookies = request.getCookies();
+        if (cookies == null) {
+            return null;
+        }
+        for (Cookie cookie : cookies) {
+            if (REFRESH_COOKIE_NAME.equals(cookie.getName())) {
+                return cookie.getValue();
+            }
+        }
+        return null;
+    }
+
+    private ResponseCookie refreshCookie(String value) {
+        return ResponseCookie.from(REFRESH_COOKIE_NAME, value)
+                .httpOnly(true)
+                .secure(refreshCookieSecure)
+                .sameSite("Strict")
+                .path(REFRESH_COOKIE_PATH)
+                .maxAge(RefreshTokenService.TOKEN_LIFETIME)
+                .build();
+    }
+
+    private ResponseCookie clearRefreshCookie() {
+        return ResponseCookie.from(REFRESH_COOKIE_NAME, "")
+                .httpOnly(true)
+                .secure(refreshCookieSecure)
+                .sameSite("Strict")
+                .path(REFRESH_COOKIE_PATH)
+                .maxAge(0)
+                .build();
+    }
+
+    private void validateOrigin(HttpServletRequest request) {
+        String origin = request.getHeader(HttpHeaders.ORIGIN);
+        if (origin == null || !frontendOrigin.equals(origin.toLowerCase(Locale.ROOT))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Invalid request origin");
+        }
+    }
+
+    private static String originOf(String url) {
+        URI uri = URI.create(url);
+        if (uri.getScheme() == null || uri.getRawAuthority() == null) {
+            throw new IllegalArgumentException("Frontend URL must be absolute");
+        }
+        return (uri.getScheme() + "://" + uri.getRawAuthority()).toLowerCase(Locale.ROOT);
+    }
 }
