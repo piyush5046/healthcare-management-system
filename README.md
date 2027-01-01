@@ -36,8 +36,8 @@ incorrect.
 - Role-specific frontend for patients, doctors, and administrators.
 
 All self-registered accounts have the `PATIENT` role. Full medical records,
-real payment processing, refresh tokens, and deployment manifests are not yet
-implemented. Authentication rate limiting is an in-memory, per-instance
+real payment processing, and deployment manifests are not yet implemented.
+Authentication rate limiting is an in-memory, per-instance
 control; it resets on restart and does not coordinate multiple application
 instances, so production deployments should use a shared rate-limit store and
 trusted-proxy configuration. Email and password recovery require working SMTP
@@ -62,6 +62,10 @@ The default database URL can be overridden using `DB_URL`. Flyway creates and
 versions the schema on startup; Hibernate validates it rather than changing it.
 The database account needs permissions to create and alter tables and indexes,
 create foreign keys, and read and write the Flyway history table.
+Set `APP_FRONTEND_URL` to the frontend's origin in deployments; it configures
+email links, CORS, and the allowed origin for refresh/logout requests. Refresh
+cookies are secure by default. For local plain-HTTP development only, use
+`AUTH_REFRESH_COOKIE_SECURE=false`.
 
 ### Existing demo databases
 
@@ -210,10 +214,19 @@ API endpoints (base URL `http://localhost:8080/api`):
   `expiresIn` in seconds. Login requests are limited to 30 per minute per
   client IP, with an additional limit of five failed attempts per email per
   15-minute window. A successful login clears that email's failed-attempt
-  counter.
+  counter. It also sets a rotating, HttpOnly refresh-token cookie.
+- `POST /auth/refresh`: public; rotates the refresh cookie and returns a new
+  15-minute access token. Refresh tokens are random, stored only as hashes,
+  expire after 30 days, and are single-use. Reuse of a rotated token revokes
+  that session family.
+- `POST /auth/logout`: revokes the refresh-token session family and clears the
+  refresh cookie. A revoked session's access tokens are rejected immediately.
+  Refresh and logout requests require the configured frontend `Origin` to
+  prevent cross-site cookie requests.
 - `POST /auth/change-password`: authenticated; body
   `{"currentPassword":"the-current-password","newPassword":"a-new-long-password"}`.
-  Returns 204 and invalidates all existing access tokens for the account.
+  Returns 204 and invalidates all existing access and refresh tokens for the
+  account.
 - `POST /auth/password-reset-requests`: public; body
   `{"email":"patient@example.com"}`. Always returns the same 202 response
   whether or not the account exists. Reset emails to an account are throttled
@@ -221,13 +234,15 @@ API endpoints (base URL `http://localhost:8080/api`):
 - `POST /auth/password-resets`: public; body
   `{"token":"the-single-use-email-token","newPassword":"a-new-long-password"}`.
   Returns 204 on success, consumes the token, and invalidates all existing
-  access tokens. Reset links expire after 30 minutes.
+  access and refresh tokens. Reset links expire after 30 minutes.
 - Public registration is limited to 10 requests per hour per client IP.
   Password-reset and email-verification requests are each limited to 10 per
-  hour per client IP; token redemption for either flow is limited to 20 per
-  minute per client IP. Limited requests return HTTP 429 with a generic error
-  and a `Retry-After` header. Client addresses use the direct connection
-  address; forwarded headers are not trusted by default.
+  hour per client IP; refresh and token redemption for reset/verification are
+  limited to 20 per minute per client IP. Limited requests return HTTP 429
+  with a generic error and a `Retry-After` header. Client addresses use the
+  direct connection address; forwarded headers are not trusted by default.
+  Refresh cookies are `Secure` by default. For local HTTP development only,
+  set `AUTH_REFRESH_COOKIE_SECURE=false`.
 - `GET /auth/me`: send `Authorization: Bearer <accessToken>`.
 - `GET /patients/me`, `PUT /patients/me`: the authenticated patient's own
   profile. The `PUT` body is `{"name":"Demo Patient","phone":"555-0101"}`;

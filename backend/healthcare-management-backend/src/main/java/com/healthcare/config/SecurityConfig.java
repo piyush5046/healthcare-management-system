@@ -1,6 +1,7 @@
 package com.healthcare.config;
 
 import com.healthcare.repository.UserAccountRepository;
+import com.healthcare.service.RefreshTokenService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -19,7 +20,8 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 @EnableMethodSecurity
 public class SecurityConfig {
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http, TokenService tokens, UserAccountRepository users)
+    SecurityFilterChain securityFilterChain(HttpSecurity http, TokenService tokens, UserAccountRepository users,
+                                            RefreshTokenService refreshTokens)
             throws Exception {
         return http
                 .csrf(csrf -> csrf.disable())
@@ -29,9 +31,11 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, "/auth/register", "/auth/login",
                                 "/auth/password-reset-requests", "/auth/password-resets",
-                                "/auth/email-verification-requests", "/auth/email-verifications").permitAll()
+                                "/auth/email-verification-requests", "/auth/email-verifications",
+                                "/auth/refresh", "/auth/logout").permitAll()
                         .anyRequest().authenticated())
-                .addFilterBefore(new JwtAuthenticationFilter(tokens, users), UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(new JwtAuthenticationFilter(tokens, users, refreshTokens),
+                        UsernamePasswordAuthenticationFilter.class)
                 .build();
     }
 

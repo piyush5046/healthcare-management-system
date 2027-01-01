@@ -33,16 +33,19 @@ public class PasswordResetService {
     private final PasswordEncoder passwords;
     private final ApplicationEventPublisher events;
     private final AuditService audit;
+    private final RefreshTokenService refreshTokens;
     private final String frontendUrl;
 
     public PasswordResetService(PasswordResetTokenRepository resetTokens, UserAccountRepository users,
                                 PasswordEncoder passwords, ApplicationEventPublisher events, AuditService audit,
+                                RefreshTokenService refreshTokens,
                                 @Value("${app.frontend-url}") String frontendUrl) {
         this.resetTokens = resetTokens;
         this.users = users;
         this.passwords = passwords;
         this.events = events;
         this.audit = audit;
+        this.refreshTokens = refreshTokens;
         this.frontendUrl = frontendUrl;
     }
 
@@ -84,6 +87,7 @@ public class PasswordResetService {
         if (users.changePassword(userId, passwords.encode(newPassword)) != 1) {
             throw invalidToken();
         }
+        refreshTokens.revokeAllForUser(userId);
         resetTokens.deleteAllForUser(userId);
         audit.record(userId, "PASSWORD_RESET", "ACCOUNT", userId);
     }

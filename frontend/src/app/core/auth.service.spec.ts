@@ -1,5 +1,5 @@
 import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -31,11 +31,39 @@ describe('demo authentication', () => {
     await pending;
   }
 
-  it('only establishes a session after fetching the account and clears it on logout', async () => {
+  it('only establishes a session after fetching the account and revokes it on logout', async () => {
     await signIn();
     expect(auth.account()?.role).toBe('PATIENT');
     expect(auth.token()).toBe('demo-token');
-    auth.logout();
+    const pending = auth.logout();
+    const logout = http.expectOne('/api/auth/logout');
+    expect(logout.request.withCredentials).toBe(true);
+    expect(logout.request.headers.has('Authorization')).toBe(false);
+    expect(auth.account()).toBeNull();
+    expect(auth.token()).toBeNull();
+    logout.flush(null);
+    await pending;
+  });
+
+  it('restores a session by rotating the HttpOnly refresh cookie', async () => {
+    const pending = auth.restoreSession();
+    const refresh = http.expectOne('/api/auth/refresh');
+    expect(refresh.request.withCredentials).toBe(true);
+    expect(refresh.request.headers.has('Authorization')).toBe(false);
+    refresh.flush({ accessToken: 'restored-token', tokenType: 'Bearer', expiresIn: 900 });
+    await Promise.resolve();
+    const me = http.expectOne('/api/auth/me');
+    expect(me.request.headers.get('Authorization')).toBe('Bearer restored-token');
+    me.flush({ id: 2, email: 'restored@example.test', role: 'PATIENT' });
+    await expect(pending).resolves.toBe(true);
+    expect(auth.token()).toBe('restored-token');
+    expect(auth.account()?.email).toBe('restored@example.test');
+  });
+
+  it('treats a missing refresh cookie as a signed-out session', async () => {
+    const pending = auth.restoreSession();
+    http.expectOne('/api/auth/refresh').flush(null, { status: 204, statusText: 'No Content' });
+    await expect(pending).resolves.toBe(false);
     expect(auth.account()).toBeNull();
     expect(auth.token()).toBeNull();
   });
@@ -97,10 +125,11 @@ describe('demo authentication', () => {
     await verification;
   });
 
-  it('attaches credentials only to local API calls and clears expired sessions', async () => {
+  it('renews an expired access token and retries the API request once', async () => {
     await signIn();
     const client = TestBed.inject(HttpClient);
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const refreshSession = vi.spyOn(auth, 'refreshSession');
     const external = firstValueFrom(client.get('https://example.test/other'));
     const externalRequest = http.expectOne('https://example.test/other');
     expect(externalRequest.request.headers.has('Authorization')).toBe(false);
@@ -108,10 +137,40 @@ describe('demo authentication', () => {
     await external;
 
     const pending = firstValueFrom(client.get('/api/appointments'));
-    const failure = expect(pending).rejects.toMatchObject({ status: 401 });
     const request = http.expectOne('/api/appointments');
     expect(request.request.headers.get('Authorization')).toBe('Bearer demo-token');
     request.flush({}, { status: 401, statusText: 'Unauthorized' });
+
+    expect(refreshSession).toHaveBeenCalled();
+    await Promise.resolve();
+    const refresh = http.expectOne('/api/auth/refresh');
+    refresh.flush({ accessToken: 'renewed-token', tokenType: 'Bearer', expiresIn: 900 });
+    await Promise.resolve();
+    const me = http.expectOne('/api/auth/me');
+    expect(me.request.headers.get('Authorization')).toBe('Bearer renewed-token');
+    me.flush({ id: 1, email: 'demo@example.test', role: 'PATIENT' });
+    let retry: TestRequest | undefined;
+    await vi.waitFor(() => {
+      retry = http.expectOne('/api/appointments');
+    });
+    if (!retry) throw new Error('Expected the original request to be retried');
+    expect(retry.request.headers.get('Authorization')).toBe('Bearer renewed-token');
+    retry.flush([]);
+    await pending;
+    expect(auth.account()?.email).toBe('demo@example.test');
+    expect(auth.token()).toBe('renewed-token');
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('clears expired sessions when no refresh token is available', async () => {
+    await signIn();
+    const client = TestBed.inject(HttpClient);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const pending = firstValueFrom(client.get('/api/appointments'));
+    const failure = expect(pending).rejects.toMatchObject({ status: 401 });
+    http.expectOne('/api/appointments').flush({}, { status: 401, statusText: 'Unauthorized' });
+    await Promise.resolve();
+    http.expectOne('/api/auth/refresh').flush(null, { status: 204, statusText: 'No Content' });
     await failure;
     expect(auth.account()).toBeNull();
     expect(auth.token()).toBeNull();

@@ -12,6 +12,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.healthcare.entity.PasswordResetToken;
 import com.healthcare.repository.EmailVerificationTokenRepository;
 import com.healthcare.repository.PasswordResetTokenRepository;
+import com.healthcare.repository.RefreshTokenRepository;
 import com.healthcare.repository.UserAccountRepository;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
@@ -63,6 +64,7 @@ class AuthIntegrationTest extends DatabaseTestSupport {
     @Autowired ObjectMapper json;
     @Autowired UserAccountRepository users;
     @Autowired PasswordResetTokenRepository resetTokens;
+    @Autowired RefreshTokenRepository refreshTokens;
     @Autowired EmailVerificationTokenRepository verificationTokens;
     @Autowired JdbcTemplate jdbc;
     @Autowired PasswordEncoder passwords;
@@ -72,6 +74,7 @@ class AuthIntegrationTest extends DatabaseTestSupport {
     void clearUsers() {
         verificationTokens.deleteAll();
         resetTokens.deleteAll();
+        refreshTokens.deleteAll();
         users.deleteAll();
     }
 
