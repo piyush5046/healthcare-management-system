@@ -22,6 +22,8 @@ incorrect.
   24 hours and 1 hour before a scheduled or confirmed visit.
 - Patient waitlists for occupied appointment slots, with sequential 15-minute
   booking offers when cancellation or rescheduling opens a slot.
+- Patient and doctor appointment lists can be filtered by status and local date
+  range.
 - Admin-managed demo invoices, in-app notifications and selected audit events.
 - Role-specific frontend for patients, doctors, and administrators.
 
