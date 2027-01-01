@@ -24,6 +24,8 @@ incorrect.
   with a doctor waiting room ordered by arrival and an in-progress visit state.
 - Doctor-authored visit summaries and follow-up instructions for completed visits,
   with patient access, an optional follow-up-date reminder, and audited edits.
+- Appointment-linked synthetic lab orders and results, visible to the patient and
+  assigned doctor, with patient alerts and audited result publication/corrections.
 - Doctor-managed weekly availability in an IANA time zone, date-specific time off, and a
   patient-facing list of open 30-minute slots.
 - Time-off conflict review and in-app notices for affected patients.
@@ -399,8 +401,8 @@ API endpoints (base URL `http://localhost:8080/api`):
   automatically marked `CLOSED` when the appointment is cancelled or completed.
   - `GET /appointments/{id}/activity`: the appointment's patient and assigned
     doctor only. Returns recorded booking, check-in, visit-state, status,
-    rescheduling, reschedule-request and visit-summary events in chronological
-    order, with the actor, role and timestamp. Successful reschedules include the
+    rescheduling, reschedule-request, visit-summary and lab-result events in
+    chronological order, with the actor, role and timestamp. Successful reschedules include the
     previous and new times. This is a workflow summary, not a complete audit log;
     earlier events not captured by existing event records cannot be reconstructed.
   - `PATCH /appointments/{id}/status`: body `{"status":"CONFIRMED"}`. A doctor
@@ -416,6 +418,14 @@ API endpoints (base URL `http://localhost:8080/api`):
   `{"medication":"Demo medication","dosage":"Demo dosage","instructions":"Synthetic example"}`.
 - `GET /appointments/{id}/prescriptions`: available to the appointment's
   patient and assigned doctor only.
+- `POST /appointments/{id}/lab-orders`: assigned doctor only, after confirmation
+  or while a visit is in progress or completed; body
+  `{"testName":"Synthetic panel","instructions":"Synthetic instructions"}`.
+- `GET /appointments/{id}/lab-orders`: available to the appointment's patient
+  and assigned doctor only. Unpublished results are returned as `null`.
+- `PUT /appointments/{id}/lab-orders/{orderId}/result`: assigned doctor only;
+  publishes or corrects the result text, and notifies the patient. Changes are
+  audited without copying result content into audit events.
 - `POST /appointments/{id}/notes`: assigned doctor only after confirmation or
   while the visit is in progress; body `{"content":"Synthetic example"}`.
 - `GET /appointments/{id}/notes`: available to the appointment's patient and
@@ -432,8 +442,8 @@ API endpoints (base URL `http://localhost:8080/api`):
   `resourceId`; invoice notifications use the invoice ID. Booking and patient
   rescheduling create in-app notices for both participants; status changes
   notify the other participant. Booking, status, rescheduling and reminder
-  notices link back to the appointment. Summary publication and follow-up
-  reminders notify the patient in-app. Booking confirmations and appointment
+  notices link back to the appointment. Summary and lab-result publication and
+  follow-up reminders notify the patient in-app. Booking confirmations and appointment
   changes are emailed to the relevant participants. Appointment reminder
   emails are opt-in; there is no SMS delivery.
 - `GET /notification-preferences`: returns the signed-in user's reminder
