@@ -1,0 +1,131 @@
+import { Component, inject, OnInit, signal } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { firstValueFrom } from 'rxjs';
+import { ApiService, errorMessage } from '../core/api.service';
+import { AuthService } from '../core/auth.service';
+import { Appointment, Doctor } from '../core/models';
+
+@Component({
+  imports: [CommonModule, FormsModule],
+  template: `
+    <div class="page-heading"><div><div class="eyebrow">THE CARE TEAM</div><h1>Find a doctor</h1><p>Meet the people available in your demo workspace.</p></div><span class="count-pill">{{ doctors().length }} doctors</span></div>
+    @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
+    @if (success()) { <div class="notice success" role="status">{{ success() }}</div> }
+    <div class="two-column"><section class="card"><div class="card-header"><div><div class="eyebrow">DIRECTORY</div><h2>Our doctors</h2></div><button class="button subtle" type="button" (click)="load()" [disabled]="loading()">Refresh</button></div>
+      @if (loading()) { <div class="loading">Loading doctors…</div> } @else if (doctors().length === 0) { <div class="empty"><span class="empty-icon">✚</span><strong>No doctors yet</strong><p>An administrator can add a demo doctor.</p></div> }
+      @for (doctor of doctors(); track doctor.id) { <div class="list-row doctor-row"><div class="list-avatar">{{ doctor.name.charAt(0).toUpperCase() }}</div><div class="row-main"><strong>{{ doctor.name }}</strong><small>{{ doctor.specialization }} · Doctor #{{ doctor.id }}</small></div>@if (auth.account()?.role === 'PATIENT') { <button class="button subtle" type="button" (click)="select(doctor.id)" [disabled]="busy()">Book</button> }</div> }
+    </section>
+    @if (auth.account()?.role === 'PATIENT') {
+      <section class="card"><div class="eyebrow">MAKE AN APPOINTMENT</div><h2>Book a visit</h2><p class="muted">Choose a doctor and an available 30-minute slot.</p><form #bookingForm="ngForm" (ngSubmit)="book()" class="form-stack">
+        <label>Doctor<select name="doctor" required [ngModel]="doctorId" (ngModelChange)="select($event)" [disabled]="busy()"><option [ngValue]="null" disabled>Select a doctor</option>@for (doctor of doctors(); track doctor.id) { <option [ngValue]="doctor.id">{{ doctor.name }} · {{ doctor.specialization }}</option> }</select></label>
+        <label>Date (UTC)<input name="date" type="date" required [(ngModel)]="date" (ngModelChange)="loadSlots()" [disabled]="busy()"></label>
+        @if (slotsLoading()) { <div class="loading">Loading available slots…</div> } @else if (doctorId && date) {
+          @if (slotsLoaded() && slots().length === 0) { <p class="muted">No available slots for this date.</p> }
+          @if (!slotsLoaded()) { <button class="button secondary" type="button" (click)="loadSlots()">Retry loading slots</button> }
+          @if (slots().length) { <label>Available time (UTC)<select name="startsAt" required [(ngModel)]="startsAt" [disabled]="busy()"><option value="" disabled>Select a time</option>@for (slot of slots(); track slot) { <option [value]="slot">{{ slot | date:'EEE, MMM d, y, HH:mm':'UTC' }} UTC</option> }</select></label> }
+        }
+        <small class="form-help">Dates and appointment times are shown in UTC. Availability may change before booking.</small>
+        <button class="button primary wide" [disabled]="bookingForm.invalid || !startsAt || slotsLoading() || busy()" type="submit">{{ busy() ? 'Booking…' : 'Book appointment' }} <span>→</span></button>
+      </form></section>
+    }
+    @if (auth.account()?.role === 'ADMIN') {
+      <section class="card"><div class="eyebrow">ADMINISTRATION</div><h2>Add a doctor</h2><p class="muted">Create a doctor account for this demo.</p><form #doctorForm="ngForm" (ngSubmit)="create()" class="form-stack">
+        <label>Full name<input name="name" required maxlength="120" [(ngModel)]="newDoctor.name" placeholder="Demo Doctor"></label>
+        <label>Specialization<input name="specialization" required maxlength="120" [(ngModel)]="newDoctor.specialization" placeholder="General care"></label>
+        <label>Email address<input name="email" type="email" required email maxlength="254" [(ngModel)]="newDoctor.email" placeholder="doctor@example.com"></label>
+        <label>Password<input name="password" type="password" required minlength="12" maxlength="72" autocomplete="new-password" [(ngModel)]="newDoctor.password" placeholder="At least 12 characters"></label>
+        <button class="button primary wide" type="submit" [disabled]="doctorForm.invalid || busy()">{{ busy() ? 'Creating…' : 'Create doctor account' }} <span>→</span></button>
+      </form></section>
+    }</div>
+  `,
+})
+export class DoctorsPage implements OnInit {
+  protected readonly auth = inject(AuthService);
+  private readonly api = inject(ApiService);
+  protected readonly doctors = signal<Doctor[]>([]);
+  protected readonly loading = signal(true);
+  protected readonly busy = signal(false);
+  protected readonly error = signal('');
+  protected readonly success = signal('');
+  protected readonly slots = signal<string[]>([]);
+  protected readonly slotsLoading = signal(false);
+  protected readonly slotsLoaded = signal(false);
+  private slotRequest = 0;
+  protected doctorId: number | null = null;
+  protected date = new Date().toISOString().slice(0, 10);
+  protected startsAt = '';
+  protected newDoctor = { name: '', specialization: '', email: '', password: '' };
+
+  ngOnInit(): void { void this.load(); }
+  protected async load(): Promise<void> {
+    this.loading.set(true);
+    this.error.set('');
+    try { this.doctors.set(await firstValueFrom(this.api.get<Doctor[]>('/doctors'))); }
+    catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.loading.set(false); }
+  }
+  protected select(id: number | null): void {
+    this.doctorId = id;
+    void this.loadSlots();
+  }
+
+  protected async loadSlots(preserveError = false): Promise<void> {
+    const request = ++this.slotRequest;
+    const doctorId = this.doctorId;
+    const date = this.date;
+    this.startsAt = '';
+    this.slots.set([]);
+    this.slotsLoaded.set(false);
+    if (!preserveError) this.error.set('');
+    if (!doctorId || !date) { this.slotsLoading.set(false); return; }
+    this.slotsLoading.set(true);
+    try {
+      const slots = await firstValueFrom(this.api.get<string[]>(`/doctors/${doctorId}/slots?date=${encodeURIComponent(date)}`));
+      if (request === this.slotRequest) {
+        this.slots.set(slots);
+        this.slotsLoaded.set(true);
+      }
+    } catch (error: unknown) {
+      if (request === this.slotRequest) this.error.set(errorMessage(error));
+    } finally {
+      if (request === this.slotRequest) this.slotsLoading.set(false);
+    }
+  }
+
+  protected async book(): Promise<void> {
+    this.error.set('');
+    this.success.set('');
+    if (!this.doctorId || !this.slots().includes(this.startsAt) || new Date(this.startsAt).getTime() <= Date.now()) {
+      this.error.set('Choose an available future slot.');
+      return;
+    }
+    this.busy.set(true);
+    try {
+      await firstValueFrom(this.api.post<Appointment>('/appointments', { doctorId: this.doctorId, startsAt: this.startsAt }));
+      this.success.set('Appointment booked. You can manage it under Appointments.');
+      await this.loadSlots();
+    } catch (error: unknown) {
+      this.error.set(errorMessage(error));
+      await this.loadSlots(true);
+    }
+    finally { this.busy.set(false); }
+  }
+
+  protected async create(): Promise<void> {
+    this.error.set('');
+    this.success.set('');
+    if (new TextEncoder().encode(this.newDoctor.password).length > 72) {
+      this.error.set('Password must be no more than 72 UTF-8 bytes.');
+      return;
+    }
+    this.busy.set(true);
+    try {
+      await firstValueFrom(this.api.post<Doctor>('/doctors', this.newDoctor));
+      this.newDoctor = { name: '', specialization: '', email: '', password: '' };
+      await this.load();
+      this.success.set('Doctor account created.');
+    } catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
+  }
+}

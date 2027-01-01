@@ -1,5 +1,8 @@
 # 🤝 Contributing to Healthcare Management System
 
+> **Historical proposal.** Many commands and tools below refer to components
+> that do not yet exist. See the [README](../README.md) for the current setup.
+
 Guidelines for contributing to the project.
 
 ---

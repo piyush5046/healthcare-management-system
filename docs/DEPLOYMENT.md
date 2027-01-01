@@ -1,5 +1,9 @@
 # 🐳 Deployment Guide - Healthcare Management System
 
+> **Historical proposal, not an operational deployment guide.** The examples
+> below are untested and contain insecure development credentials and missing
+> components. Do not use them. See the [README](../README.md) for current setup.
+
 Complete deployment procedures for Docker, Docker Compose, and Kubernetes.
 
 ---

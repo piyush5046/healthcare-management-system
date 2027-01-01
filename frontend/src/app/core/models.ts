@@ -1,0 +1,63 @@
+export type Role = 'PATIENT' | 'DOCTOR' | 'ADMIN';
+export type AppointmentStatus = 'SCHEDULED' | 'CONFIRMED' | 'COMPLETED' | 'CANCELLED';
+
+export interface Account { id: number; email: string; role: Role }
+export interface Credentials { email: string; password: string }
+export interface TokenResponse { accessToken: string; tokenType: string; expiresIn: number }
+export interface Doctor { id: number; name: string; specialization: string }
+export type DayOfWeek = 'MONDAY' | 'TUESDAY' | 'WEDNESDAY' | 'THURSDAY' | 'FRIDAY' | 'SATURDAY' | 'SUNDAY';
+export interface AvailabilityWindow { day: DayOfWeek; startMinute: number; endMinute: number }
+export interface AvailabilitySchedule { windows: AvailabilityWindow[] }
+export interface DoctorTimeOff { id: number; date: string; startMinute: number; endMinute: number }
+export interface TimeOffBlock { date: string; startMinute: number; endMinute: number }
+export interface TimeOffConflict { id: number; patientId: number; startsAt: string; status: 'SCHEDULED' | 'CONFIRMED' }
+export interface PatientProfile { id: number; name: string; phone: string | null }
+export interface Appointment {
+  id: number;
+  patientId: number;
+  doctorId: number;
+  startsAt: string;
+  status: AppointmentStatus;
+}
+export interface RescheduleHistory {
+  id: number;
+  actorId: number;
+  actorRole: Role;
+  previousStartsAt: string;
+  newStartsAt: string;
+  changedAt: string;
+}
+export interface RescheduleRequest {
+  id: number;
+  appointmentId: number;
+  proposedStartsAt: string;
+  status: 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'WITHDRAWN' | 'CLOSED';
+  requestedAt: string;
+  resolvedAt: string | null;
+}
+export interface Note { id: number; content: string; createdAt: string }
+export interface Prescription { id: number; medication: string; dosage: string; instructions: string }
+export interface Invoice {
+  id: number;
+  appointmentId: number;
+  amount: number;
+  currency: string;
+  status: 'OPEN' | 'PAID';
+  createdAt: string;
+  paidAt: string | null;
+}
+export interface Notification {
+  id: number;
+  type: string;
+  resourceId: number;
+  createdAt: string;
+  readAt: string | null;
+}
+export interface AuditEvent {
+  id: number;
+  actorId: number;
+  action: string;
+  resourceType: string;
+  resourceId: number;
+  createdAt: string;
+}

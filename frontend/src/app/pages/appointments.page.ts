@@ -1,0 +1,365 @@
+import { CommonModule } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
+import { Component, inject, OnInit, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { ActivatedRoute } from '@angular/router';
+import { firstValueFrom, forkJoin } from 'rxjs';
+import { ApiService, errorMessage } from '../core/api.service';
+import { AuthService } from '../core/auth.service';
+import { Appointment, AppointmentStatus, Doctor, Note, Prescription, RescheduleHistory, RescheduleRequest } from '../core/models';
+
+@Component({
+  imports: [CommonModule, FormsModule],
+  template: `
+    <div class="page-heading"><div><div class="eyebrow">YOUR VISITS</div><h1>Appointments</h1><p>Keep track of visits and their details.</p></div><span class="count-pill">{{ appointments().length }} appointments</span></div>
+    @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
+    @if (success()) { <div class="notice success" role="status">{{ success() }}</div> }
+    <div class="appointment-layout"><section class="card"><div class="card-header"><div><div class="eyebrow">SCHEDULE</div><h2>All appointments</h2></div><button class="button subtle" type="button" (click)="load()" [disabled]="loading()">Refresh</button></div>
+      @if (loading()) { <div class="loading">Loading appointments…</div> } @else if (appointments().length === 0) { <div class="empty"><span class="empty-icon">▦</span><strong>No appointments yet</strong><p>Appointments will appear here when they’re booked.</p></div> }
+      @for (appointment of appointments(); track appointment.id) {
+        <div class="appointment-row" [class.selected]="selected()?.id === appointment.id">
+          <div class="appointment-title"><div class="list-avatar">✚</div><div class="row-main"><strong>{{ doctorName(appointment.doctorId) }}</strong><small>Appointment #{{ appointment.id }} · Patient #{{ appointment.patientId }}</small></div><span class="badge" [class]="appointment.status.toLowerCase()">{{ appointment.status }}</span></div>
+          <div class="appointment-meta">{{ appointment.startsAt | date:'fullDate' }} · {{ appointment.startsAt | date:'shortTime' }}</div>
+          <div class="actions">
+            @if (auth.account()?.role !== 'ADMIN') { <button type="button" class="button subtle" (click)="open(appointment)" [disabled]="detailsLoading() || busy()">View details</button> }
+            @if (auth.account()?.role === 'PATIENT' && appointment.status === 'SCHEDULED') { <button type="button" class="button secondary" (click)="startReschedule(appointment)" [disabled]="busy()">Reschedule</button> }
+            @if (auth.account()?.role === 'DOCTOR' && appointment.status === 'SCHEDULED') { <button type="button" class="button secondary" (click)="changeStatus(appointment, 'CONFIRMED')" [disabled]="busy()">Confirm</button> }
+            @if (auth.account()?.role === 'DOCTOR' && appointment.status === 'CONFIRMED') { <button type="button" class="button secondary" (click)="changeStatus(appointment, 'COMPLETED')" [disabled]="busy()">Complete</button> }
+            @if (auth.account()?.role !== 'ADMIN' && (appointment.status === 'SCHEDULED' || appointment.status === 'CONFIRMED')) { <button type="button" class="button subtle danger-text" (click)="changeStatus(appointment, 'CANCELLED')" [disabled]="busy()">Cancel visit</button> }
+          </div>
+        </div>
+      }
+    </section>
+    @if (rescheduling(); as appointment) {
+      <section class="card"><div class="card-header"><div><div class="eyebrow">APPOINTMENT #{{ appointment.id }}</div><h2>{{ appointment.status === 'CONFIRMED' ? 'Request a new time' : 'Reschedule visit' }}</h2></div><button class="button subtle" type="button" (click)="closeReschedule()" [disabled]="busy()">Close</button></div>
+        <p class="muted">Choose another available slot with {{ doctorName(appointment.doctorId) }}. Your current appointment stays in place {{ appointment.status === 'CONFIRMED' ? 'unless the doctor accepts the request' : 'until the change succeeds' }}.</p>
+        <form #rescheduleForm="ngForm" (ngSubmit)="reschedule()" class="form-stack">
+          <label>Date (UTC)<input name="rescheduleDate" type="date" required [(ngModel)]="rescheduleDate" (ngModelChange)="loadRescheduleSlots()" [disabled]="busy()"></label>
+          @if (slotsLoading()) { <div class="loading">Loading available slots…</div> } @else if (rescheduleDate) {
+            @if (slotsLoaded() && slots().length === 0) { <p class="muted">No available slots for this date.</p> }
+            @if (!slotsLoaded()) { <button class="button secondary" type="button" (click)="loadRescheduleSlots()">Retry loading slots</button> }
+            @if (slots().length) { <label>Available time (UTC)<select name="rescheduleStartsAt" required [(ngModel)]="rescheduleStartsAt" [disabled]="busy()"><option value="" disabled>Select a time</option>@for (slot of slots(); track slot) { <option [value]="slot">{{ slot | date:'EEE, MMM d, y, HH:mm':'UTC' }} UTC</option> }</select></label> }
+          }
+          <small class="form-help">@if (appointment.status === 'CONFIRMED') { The proposed slot is not reserved. The doctor must accept it, and availability will be checked again. } @else { Availability may change before you submit. } The doctor will receive an in-app notification.</small>
+          <button class="button primary wide" type="submit" [disabled]="rescheduleForm.invalid || !rescheduleStartsAt || slotsLoading() || busy()">{{ busy() ? 'Submitting…' : appointment.status === 'CONFIRMED' ? 'Send rescheduling request' : 'Reschedule appointment' }}</button>
+        </form>
+      </section>
+    } @else if (selected(); as appointment) { <section class="card details-card"><div class="card-header"><div><div class="eyebrow">APPOINTMENT #{{ appointment.id }}</div><h2>Visit details</h2></div><button class="button subtle" type="button" (click)="close()" [disabled]="busy()">Close</button></div>
+      <div class="detail-section"><h3>Rescheduling requests</h3>
+        @if (requestsLoading()) { <div class="loading">Loading requests…</div> }
+        @else if (requestsError()) { <p class="notice error" role="alert">{{ requestsError() }}</p><button class="button secondary" type="button" (click)="loadRequests(appointment.id)">Retry loading requests</button> }
+        @else {
+          <button class="button subtle" type="button" (click)="loadRequests(appointment.id)" [disabled]="busy()">Refresh requests</button>
+          @if (requests().length === 0) { <p class="muted">No rescheduling requests.</p> }
+          @for (request of requests(); track request.id) {
+            <div class="detail-item"><strong>{{ request.status }}</strong><p>Proposed: {{ request.proposedStartsAt | date:'medium' }}</p><small>Requested {{ request.requestedAt | date:'medium' }}@if (request.resolvedAt) { · Updated {{ request.resolvedAt | date:'medium' }} }</small>
+              @if (request.status === 'CLOSED') { <p class="muted">Closed because the appointment was cancelled or completed.</p> }
+              @if (request.status === 'PENDING') {
+                <p class="muted">This slot is not reserved.</p><div class="actions">
+                  @if (auth.account()?.role === 'DOCTOR') { <button class="button secondary" type="button" (click)="decideRequest(appointment, request, 'accept')" [disabled]="busy()">Accept request</button><button class="button subtle" type="button" (click)="decideRequest(appointment, request, 'decline')" [disabled]="busy()">Decline request</button> }
+                  @if (auth.account()?.role === 'PATIENT') { <button class="button subtle" type="button" (click)="decideRequest(appointment, request, 'withdraw')" [disabled]="busy()">Withdraw request</button> }
+                </div>
+              }
+            </div>
+          }
+          @if (auth.account()?.role === 'PATIENT' && appointment.status === 'CONFIRMED' && !hasPendingRequest()) { <button class="button secondary" type="button" (click)="startReschedule(appointment)" [disabled]="busy()">Request a new time</button> }
+        }
+      </div>
+      <div class="detail-section"><h3>Rescheduling history</h3>
+        @if (historyLoading()) { <div class="loading">Loading history…</div> }
+        @else if (historyError()) { <p class="notice error" role="alert">{{ historyError() }}</p><button class="button secondary" type="button" (click)="loadHistory(appointment.id)">Retry loading history</button> }
+        @else {
+          <button class="button subtle" type="button" (click)="loadHistory(appointment.id)">Refresh history</button>
+          @if (history().length === 0) { <p class="muted">No rescheduling history recorded. Changes made before history was enabled are unavailable.</p> }
+          @else { @for (change of history(); track change.id) { <div class="detail-item"><p>From {{ change.previousStartsAt | date:'medium' }}<br>To {{ change.newStartsAt | date:'medium' }}</p><small>Changed by {{ change.actorRole | titlecase }} #{{ change.actorId }} · {{ change.changedAt | date:'medium' }}</small></div> } }
+        }
+      </div>
+      @if (detailsLoading()) { <div class="loading">Loading visit details…</div> }
+      @if (detailsReady()) {
+        <div class="detail-section"><h3>Notes</h3>@if (notes().length === 0) { <p class="muted">No notes yet.</p> } @for (note of notes(); track note.id) { <div class="detail-item"><p>{{ note.content }}</p><small>{{ note.createdAt | date:'medium' }}</small></div> }</div>
+        <div class="detail-section"><h3>Prescriptions</h3>@if (prescriptions().length === 0) { <p class="muted">No prescriptions yet.</p> } @for (prescription of prescriptions(); track prescription.id) { <div class="detail-item"><strong>{{ prescription.medication }}</strong><p>{{ prescription.dosage }} · {{ prescription.instructions }}</p></div> }</div>
+        @if (auth.account()?.role === 'DOCTOR' && (appointment.status === 'CONFIRMED' || appointment.status === 'COMPLETED')) {
+          <div class="detail-section"><h3>Add a note</h3><form #noteForm="ngForm" (ngSubmit)="addNote(appointment)" class="form-stack"><label>Note<textarea name="content" required maxlength="2000" rows="3" [(ngModel)]="note" placeholder="Synthetic demo note"></textarea></label><button class="button secondary" type="submit" [disabled]="noteForm.invalid || busy()">Add note</button></form></div>
+          <div class="detail-section"><h3>Add a prescription</h3><form #prescriptionForm="ngForm" (ngSubmit)="addPrescription(appointment)" class="form-stack"><label>Medication<input name="medication" required maxlength="200" [(ngModel)]="prescription.medication"></label><label>Dosage<input name="dosage" required maxlength="200" [(ngModel)]="prescription.dosage"></label><label>Instructions<textarea name="instructions" required maxlength="1000" rows="2" [(ngModel)]="prescription.instructions"></textarea></label><button class="button secondary" type="submit" [disabled]="prescriptionForm.invalid || busy()">Add prescription</button></form></div>
+        }
+      }
+    </section> } @else if (auth.account()?.role !== 'ADMIN') { <section class="card details-placeholder"><span class="empty-icon">◫</span><h2>Visit details</h2><p>Select an appointment to view its rescheduling history, notes and prescriptions.</p></section> }
+    </div>
+  `,
+})
+export class AppointmentsPage implements OnInit {
+  protected readonly auth = inject(AuthService);
+  private readonly api = inject(ApiService);
+  private readonly route = inject(ActivatedRoute);
+  protected readonly appointments = signal<Appointment[]>([]);
+  protected readonly doctors = signal<Doctor[]>([]);
+  protected readonly selected = signal<Appointment | null>(null);
+  protected readonly rescheduling = signal<Appointment | null>(null);
+  protected readonly slots = signal<string[]>([]);
+  protected readonly slotsLoading = signal(false);
+  protected readonly slotsLoaded = signal(false);
+  protected readonly notes = signal<Note[]>([]);
+  protected readonly prescriptions = signal<Prescription[]>([]);
+  protected readonly history = signal<RescheduleHistory[]>([]);
+  protected readonly historyLoading = signal(false);
+  protected readonly historyError = signal('');
+  protected readonly requests = signal<RescheduleRequest[]>([]);
+  protected readonly requestsLoading = signal(false);
+  protected readonly requestsError = signal('');
+  protected readonly loading = signal(true);
+  protected readonly detailsLoading = signal(false);
+  protected readonly detailsReady = signal(false);
+  protected readonly busy = signal(false);
+  protected readonly error = signal('');
+  protected readonly success = signal('');
+  private slotRequest = 0;
+  private detailsRequest = 0;
+  private historyRequest = 0;
+  private requestsRequest = 0;
+  protected rescheduleDate = '';
+  protected rescheduleStartsAt = '';
+  protected note = '';
+  protected prescription = { medication: '', dosage: '', instructions: '' };
+
+  ngOnInit(): void { void this.initialize(); }
+  private async initialize(): Promise<void> {
+    await this.load();
+    const rawId = this.route.snapshot.queryParamMap.get('appointmentId');
+    if (rawId === null || this.error()) return;
+    const id = Number(rawId);
+    const appointment = Number.isSafeInteger(id) && id > 0 && /^\d+$/.test(rawId)
+      ? this.appointments().find(item => item.id === id) : undefined;
+    if (!appointment || this.auth.account()?.role === 'ADMIN') {
+      this.error.set('The requested appointment is not available.');
+      return;
+    }
+    await this.open(appointment);
+  }
+  protected doctorName(id: number): string { return this.doctors().find(d => d.id === id)?.name ?? `Doctor #${id}`; }
+  protected close(): void {
+    this.detailsRequest++;
+    this.historyRequest++;
+    this.requestsRequest++;
+    this.selected.set(null);
+    this.detailsReady.set(false);
+    this.detailsLoading.set(false);
+    this.historyLoading.set(false);
+    this.requestsLoading.set(false);
+    this.note = '';
+    this.prescription = { medication: '', dosage: '', instructions: '' };
+  }
+  protected async load(): Promise<void> {
+    this.loading.set(true);
+    this.error.set('');
+    try {
+      const data = await firstValueFrom(forkJoin({
+        appointments: this.api.get<Appointment[]>('/appointments'),
+        doctors: this.api.get<Doctor[]>('/doctors'),
+      }));
+      this.appointments.set(data.appointments.sort((a, b) => b.startsAt.localeCompare(a.startsAt)));
+      this.doctors.set(data.doctors);
+      const selectedId = this.selected()?.id;
+      if (selectedId) {
+        const selected = data.appointments.find(a => a.id === selectedId);
+        if (selected) this.selected.set(selected);
+        else this.close();
+      }
+      const reschedulingId = this.rescheduling()?.id;
+      if (reschedulingId && !data.appointments.some(a => a.id === reschedulingId && a.status === this.rescheduling()?.status)) {
+        this.closeReschedule();
+      }
+    } catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.loading.set(false); }
+  }
+  protected async open(appointment: Appointment): Promise<void> {
+    this.closeReschedule();
+    const request = ++this.detailsRequest;
+    this.error.set('');
+    this.selected.set(appointment);
+    this.detailsReady.set(false);
+    this.detailsLoading.set(true);
+    this.note = '';
+    this.prescription = { medication: '', dosage: '', instructions: '' };
+    void this.loadHistory(appointment.id);
+    void this.loadRequests(appointment.id);
+    try {
+      const data = await firstValueFrom(forkJoin({
+        notes: this.api.get<Note[]>(`/appointments/${appointment.id}/notes`),
+        prescriptions: this.api.get<Prescription[]>(`/appointments/${appointment.id}/prescriptions`),
+      }));
+      if (request === this.detailsRequest) {
+        this.notes.set(data.notes);
+        this.prescriptions.set(data.prescriptions);
+        this.detailsReady.set(true);
+      }
+    } catch (error: unknown) {
+      if (request === this.detailsRequest) this.error.set(errorMessage(error));
+    } finally {
+      if (request === this.detailsRequest) this.detailsLoading.set(false);
+    }
+  }
+  protected async loadHistory(appointmentId: number): Promise<void> {
+    const request = ++this.historyRequest;
+    this.history.set([]);
+    this.historyError.set('');
+    this.historyLoading.set(true);
+    try {
+      const history = await firstValueFrom(this.api.get<RescheduleHistory[]>(`/appointments/${appointmentId}/reschedule-history`));
+      if (request === this.historyRequest) this.history.set(history);
+    } catch (error: unknown) {
+      if (request === this.historyRequest) this.historyError.set(errorMessage(error));
+    } finally {
+      if (request === this.historyRequest) this.historyLoading.set(false);
+    }
+  }
+  protected hasPendingRequest(): boolean { return this.requests().some(request => request.status === 'PENDING'); }
+  protected async loadRequests(appointmentId: number): Promise<void> {
+    const request = ++this.requestsRequest;
+    this.requests.set([]);
+    this.requestsError.set('');
+    this.requestsLoading.set(true);
+    try {
+      const requests = await firstValueFrom(this.api.get<RescheduleRequest[]>(`/appointments/${appointmentId}/reschedule-requests`));
+      if (request === this.requestsRequest) this.requests.set(requests);
+    } catch (error: unknown) {
+      if (request === this.requestsRequest) this.requestsError.set(errorMessage(error));
+    } finally {
+      if (request === this.requestsRequest) this.requestsLoading.set(false);
+    }
+  }
+  protected startReschedule(appointment: Appointment): void {
+    this.close();
+    this.error.set('');
+    this.success.set('');
+    this.rescheduling.set(appointment);
+    this.rescheduleDate = new Date().toISOString().slice(0, 10);
+    void this.loadRescheduleSlots();
+  }
+  protected closeReschedule(): void {
+    this.slotRequest++;
+    this.rescheduling.set(null);
+    this.slots.set([]);
+    this.slotsLoading.set(false);
+    this.slotsLoaded.set(false);
+    this.rescheduleStartsAt = '';
+  }
+  protected async loadRescheduleSlots(preserveError = false): Promise<void> {
+    const request = ++this.slotRequest;
+    const appointment = this.rescheduling();
+    const date = this.rescheduleDate;
+    this.rescheduleStartsAt = '';
+    this.slots.set([]);
+    this.slotsLoaded.set(false);
+    if (!preserveError) this.error.set('');
+    if (!appointment || !date) { this.slotsLoading.set(false); return; }
+    this.slotsLoading.set(true);
+    try {
+      const slots = await firstValueFrom(this.api.get<string[]>(`/doctors/${appointment.doctorId}/slots?date=${encodeURIComponent(date)}`));
+      if (request === this.slotRequest) {
+        this.slots.set(slots);
+        this.slotsLoaded.set(true);
+      }
+    } catch (error: unknown) {
+      if (request === this.slotRequest) this.error.set(errorMessage(error));
+    } finally {
+      if (request === this.slotRequest) this.slotsLoading.set(false);
+    }
+  }
+  protected async reschedule(): Promise<void> {
+    const appointment = this.rescheduling();
+    this.error.set('');
+    this.success.set('');
+    if (!appointment || !this.slots().includes(this.rescheduleStartsAt)
+        || new Date(this.rescheduleStartsAt).getTime() <= Date.now()) {
+      this.error.set('Choose an available future slot.');
+      return;
+    }
+    this.busy.set(true);
+    try {
+      if (appointment.status === 'CONFIRMED') {
+        await firstValueFrom(this.api.post<RescheduleRequest>(`/appointments/${appointment.id}/reschedule-requests`,
+          { startsAt: this.rescheduleStartsAt }));
+        this.closeReschedule();
+        await this.open(appointment);
+        this.success.set('Request sent. Your appointment stays unchanged unless your doctor accepts.');
+      } else {
+        const updated = await firstValueFrom(this.api.patch<Appointment>(`/appointments/${appointment.id}/reschedule`,
+          { startsAt: this.rescheduleStartsAt }));
+        this.appointments.update(items => items.map(item => item.id === updated.id ? updated : item)
+          .sort((a, b) => b.startsAt.localeCompare(a.startsAt)));
+        this.closeReschedule();
+        this.success.set('Appointment rescheduled. Your doctor has been notified.');
+      }
+    } catch (error: unknown) {
+      this.error.set(error instanceof HttpErrorResponse && error.status === 409
+        ? appointment.status === 'CONFIRMED'
+          ? 'The slot or appointment changed, or a request is already pending. Review requests or choose another slot.'
+          : 'The slot or appointment has changed. Choose another slot or refresh appointments.'
+        : errorMessage(error));
+      await this.loadRescheduleSlots(true);
+    } finally { this.busy.set(false); }
+  }
+  protected async decideRequest(appointment: Appointment, request: RescheduleRequest,
+                                action: 'accept' | 'decline' | 'withdraw'): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    this.success.set('');
+    try {
+      const updated = await firstValueFrom(this.api.post<RescheduleRequest>(
+        `/appointments/${appointment.id}/reschedule-requests/${request.id}/${action}`, {}));
+      if (this.selected()?.id === appointment.id) {
+        this.requests.update(items => items.map(item => item.id === updated.id ? updated : item));
+      }
+      if (updated.status === 'ACCEPTED') {
+        this.appointments.update(items => items.map(item => item.id === appointment.id
+          ? { ...item, startsAt: updated.proposedStartsAt } : item).sort((a, b) => b.startsAt.localeCompare(a.startsAt)));
+        if (this.selected()?.id === appointment.id) {
+          this.selected.update(item => item ? { ...item, startsAt: updated.proposedStartsAt } : item);
+          void this.loadHistory(appointment.id);
+        }
+      }
+      this.success.set(action === 'accept' ? 'Request accepted and appointment rescheduled.'
+        : action === 'decline' ? 'Request declined.' : 'Request withdrawn.');
+    } catch (error: unknown) {
+      this.error.set(error instanceof HttpErrorResponse && error.status === 409
+        ? 'The request or proposed slot has changed. Refresh appointments, or decline or withdraw the pending request.'
+        : errorMessage(error));
+      if (this.selected()?.id === appointment.id) await this.loadRequests(appointment.id);
+    } finally { this.busy.set(false); }
+  }
+  protected async changeStatus(appointment: Appointment, status: AppointmentStatus): Promise<void> {
+    if (status === 'CANCELLED' && !window.confirm('Cancel this demo appointment?')) return;
+    this.busy.set(true);
+    this.error.set('');
+    this.success.set('');
+    try {
+      await firstValueFrom(this.api.patch<Appointment>(`/appointments/${appointment.id}/status`, { status }));
+      await this.load();
+      if (this.selected()?.id === appointment.id) await this.loadRequests(appointment.id);
+      this.success.set(`Appointment ${status.toLowerCase()}.`);
+    } catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
+  }
+  protected async addNote(appointment: Appointment): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    this.success.set('');
+    try {
+      await firstValueFrom(this.api.post<Note>(`/appointments/${appointment.id}/notes`, { content: this.note }));
+      await this.open(appointment);
+      this.success.set('Note added.');
+    } catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
+  }
+  protected async addPrescription(appointment: Appointment): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    this.success.set('');
+    try {
+      await firstValueFrom(this.api.post<Prescription>(`/appointments/${appointment.id}/prescriptions`, this.prescription));
+      await this.open(appointment);
+      this.success.set('Prescription added.');
+    } catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
+  }
+}

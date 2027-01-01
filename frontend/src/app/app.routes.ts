@@ -1,0 +1,24 @@
+import { Routes } from '@angular/router';
+import { authGuard, roleGuard } from './core/auth.guard';
+import { AuthPage } from './pages/auth.page';
+import { OverviewPage } from './pages/overview.page';
+import { DoctorsPage } from './pages/doctors.page';
+import { AppointmentsPage } from './pages/appointments.page';
+import { ProfilePage } from './pages/profile.page';
+import { InvoicesPage } from './pages/invoices.page';
+import { NotificationsPage } from './pages/notifications.page';
+import { AuditPage } from './pages/audit.page';
+import { AvailabilityPage } from './pages/availability.page';
+
+export const routes: Routes = [
+  { path: 'login', component: AuthPage },
+  { path: '', component: OverviewPage, canActivate: [authGuard] },
+  { path: 'doctors', component: DoctorsPage, canActivate: [authGuard] },
+  { path: 'appointments', component: AppointmentsPage, canActivate: [authGuard] },
+  { path: 'availability', component: AvailabilityPage, canActivate: [authGuard, roleGuard('DOCTOR')] },
+  { path: 'profile', component: ProfilePage, canActivate: [authGuard, roleGuard('PATIENT')] },
+  { path: 'invoices', component: InvoicesPage, canActivate: [authGuard, roleGuard('PATIENT', 'ADMIN')] },
+  { path: 'notifications', component: NotificationsPage, canActivate: [authGuard] },
+  { path: 'audit', component: AuditPage, canActivate: [authGuard, roleGuard('ADMIN')] },
+  { path: '**', redirectTo: '' },
+];

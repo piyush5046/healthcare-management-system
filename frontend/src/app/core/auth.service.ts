@@ -1,0 +1,31 @@
+import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { inject, Injectable, signal } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import { Account, Credentials, TokenResponse } from './models';
+
+@Injectable({ providedIn: 'root' })
+export class AuthService {
+  private readonly http = inject(HttpClient);
+  private accessToken: string | null = null;
+  readonly account = signal<Account | null>(null);
+
+  token(): string | null { return this.accessToken; }
+
+  async register(credentials: Credentials): Promise<void> {
+    await firstValueFrom(this.http.post<Account>('/api/auth/register', credentials));
+  }
+
+  async login(credentials: Credentials): Promise<void> {
+    const result = await firstValueFrom(this.http.post<TokenResponse>('/api/auth/login', credentials));
+    const account = await firstValueFrom(this.http.get<Account>('/api/auth/me', {
+      headers: new HttpHeaders({ Authorization: `Bearer ${result.accessToken}` }),
+    }));
+    this.accessToken = result.accessToken;
+    this.account.set(account);
+  }
+
+  logout(): void {
+    this.accessToken = null;
+    this.account.set(null);
+  }
+}

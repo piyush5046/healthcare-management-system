@@ -1,5 +1,9 @@
 # 📊 Database Schema - Healthcare Management System
 
+> **Historical proposal, not the current schema.** The SQL and retention or
+> compliance claims below have not been validated; do not execute or rely on
+> them. See the [README](../README.md) for current functionality.
+
 Complete database design, entity relationships, and SQL schema.
 
 ---

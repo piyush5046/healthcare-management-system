@@ -1,0 +1,28 @@
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { inject, Injectable } from '@angular/core';
+import { Observable } from 'rxjs';
+
+@Injectable({ providedIn: 'root' })
+export class ApiService {
+  private readonly http = inject(HttpClient);
+
+  get<T>(path: string): Observable<T> { return this.http.get<T>(`/api${path}`); }
+  post<T>(path: string, body: unknown): Observable<T> { return this.http.post<T>(`/api${path}`, body); }
+  put<T>(path: string, body: unknown): Observable<T> { return this.http.put<T>(`/api${path}`, body); }
+  patch<T>(path: string, body: unknown = {}): Observable<T> { return this.http.patch<T>(`/api${path}`, body); }
+  delete<T>(path: string): Observable<T> { return this.http.delete<T>(`/api${path}`); }
+}
+
+export function errorMessage(error: unknown): string {
+  if (error instanceof HttpErrorResponse) {
+    switch (error.status) {
+      case 0: return 'Cannot reach the backend. Check that it is running.';
+      case 400: return 'Please check the information you entered and try again.';
+      case 401: return 'Your credentials are invalid or your session has expired.';
+      case 403: return 'You do not have permission to perform this action.';
+      case 404: return 'The requested item was not found.';
+      case 409: return 'This action conflicts with the current state or an existing record.';
+    }
+  }
+  return 'Something went wrong. Please try again.';
+}

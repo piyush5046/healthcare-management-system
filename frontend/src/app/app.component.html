@@ -1,0 +1,34 @@
+@if (auth.account(); as account) {
+  <div class="workspace">
+    <aside class="sidebar">
+      <a class="brand" routerLink="/" aria-label="Careline home"><span class="brand-mark">+</span><span>careline<small>HEALTHCARE DEMO</small></span></a>
+      <div class="nav-caption">WORKSPACE</div>
+      <nav aria-label="Main navigation">
+        <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{exact:true}"><span class="nav-icon">◫</span> Overview</a>
+        <a routerLink="/doctors" routerLinkActive="active"><span class="nav-icon">✚</span> Doctors</a>
+        <a routerLink="/appointments" routerLinkActive="active"><span class="nav-icon">▦</span> Appointments</a>
+        @if (account.role === 'DOCTOR') {
+          <a routerLink="/availability" routerLinkActive="active"><span class="nav-icon">◷</span> Availability</a>
+        }
+        @if (account.role === 'PATIENT') {
+          <a routerLink="/profile" routerLinkActive="active"><span class="nav-icon">◉</span> My profile</a>
+        }
+        @if (account.role !== 'DOCTOR') {
+          <a routerLink="/invoices" routerLinkActive="active"><span class="nav-icon">▤</span> Billing</a>
+        }
+        <a routerLink="/notifications" routerLinkActive="active"><span class="nav-icon">◇</span> Notifications</a>
+        @if (account.role === 'ADMIN') {
+          <a routerLink="/audit" routerLinkActive="active"><span class="nav-icon">◷</span> Audit events</a>
+        }
+      </nav>
+      <div class="sidebar-footer"><div class="avatar">{{ account.email.charAt(0).toUpperCase() }}</div><div class="user-summary"><strong>{{ account.email }}</strong><small>{{ account.role }}</small></div><button class="sign-out" type="button" (click)="logout()">Sign out</button></div>
+    </aside>
+    <div class="main-shell">
+      <header class="topbar"><span>Healthcare management <span class="crumb">/ Demo workspace</span></span><span class="environment"><span></span> DEMO ENVIRONMENT</span></header>
+      <main class="main-content"><div class="safety-banner">Demo only. Use synthetic data; this system is not ready for real patient information.</div><router-outlet /></main>
+      <footer>Careline demo <span>Built for exploration, not clinical use</span></footer>
+    </div>
+  </div>
+} @else {
+  <router-outlet />
+}

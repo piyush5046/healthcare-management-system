@@ -1,5 +1,9 @@
 # 📐 System Architecture - Healthcare Management System
 
+> **Historical proposal, not current implementation.** Most components and
+> security controls described below do not exist. See the [README](../README.md)
+> for current functionality. Do not use this design for real patient data.
+
 Complete system architecture, design patterns, and technical decisions.
 
 ---

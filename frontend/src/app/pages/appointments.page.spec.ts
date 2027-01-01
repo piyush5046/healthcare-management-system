@@ -1,0 +1,336 @@
+import { formatDate } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
+import { TestBed } from '@angular/core/testing';
+import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { of, Subject, throwError } from 'rxjs';
+import { ApiService } from '../core/api.service';
+import { AuthService } from '../core/auth.service';
+import { AppointmentsPage } from './appointments.page';
+
+describe('appointment rescheduling', () => {
+  const original = { id: 1, patientId: 2, doctorId: 3, startsAt: '2090-01-02T09:00:00Z', status: 'SCHEDULED' };
+  const target = '2090-01-02T10:00:00Z';
+  const api = { get: vi.fn(), patch: vi.fn(), post: vi.fn() };
+  const auth = { account: vi.fn() };
+
+  beforeEach(() => {
+    api.get.mockReset();
+    api.patch.mockReset();
+    api.post.mockReset();
+    auth.account.mockReturnValue({ id: 2, role: 'PATIENT' });
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([original]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General' }]);
+      return path.includes('/slots?') ? of([target]) : of([]);
+    });
+    TestBed.configureTestingModule({
+      imports: [AppointmentsPage],
+      providers: [provideRouter([]), { provide: ApiService, useValue: api }, { provide: AuthService, useValue: auth }],
+    });
+  });
+
+  it('moves a scheduled visit and displays the updated time', async () => {
+    api.patch.mockReturnValue(of({ ...original, startsAt: target }));
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Reschedule')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const select = root.querySelector<HTMLSelectElement>('select[name="rescheduleStartsAt"]')!;
+    select.value = target;
+    select.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    root.querySelector('form')!.dispatchEvent(new Event('submit'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(api.patch).toHaveBeenCalledWith('/appointments/1/reschedule', { startsAt: target });
+    expect(root.textContent).toContain('Appointment rescheduled. Your doctor has been notified.');
+    expect(root.querySelector('select[name="rescheduleStartsAt"]')).toBeNull();
+    expect(root.textContent).toContain('January 2, 2090');
+  });
+
+  it('keeps the original visit and reloads slots after a conflict', async () => {
+    api.patch.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409 })));
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Reschedule')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const select = root.querySelector<HTMLSelectElement>('select[name="rescheduleStartsAt"]')!;
+    select.value = target;
+    select.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    root.querySelector('form')!.dispatchEvent(new Event('submit'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('The slot or appointment has changed');
+    expect(root.textContent).not.toContain('Appointment rescheduled.');
+    expect(root.querySelector<HTMLSelectElement>('select[name="rescheduleStartsAt"]')!.value).toBe('');
+    expect(api.get.mock.calls.filter(([path]) => path.startsWith('/doctors/3/slots'))).toHaveLength(2);
+  });
+
+  it('discards a slot response for an earlier date', async () => {
+    const first = new Subject<string[]>();
+    const second = new Subject<string[]>();
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([original]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General' }]);
+      return path.endsWith('2090-01-03') ? second : first;
+    });
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Reschedule')!.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const date = root.querySelector<HTMLInputElement>('input[name="rescheduleDate"]')!;
+    date.value = '2090-01-03';
+    date.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    second.next(['2090-01-03T10:00:00Z']);
+    second.complete();
+    await fixture.whenStable();
+    first.next([target]);
+    first.complete();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const options = Array.from(root.querySelectorAll<HTMLOptionElement>('select[name="rescheduleStartsAt"] option'))
+      .map(option => option.value);
+    expect(options).toContain('2090-01-03T10:00:00Z');
+    expect(options).not.toContain(target);
+  });
+
+  it('does not offer immediate rescheduling for confirmed visits or doctors', async () => {
+    api.get.mockImplementation((path: string) => path === '/appointments'
+      ? of([{ ...original, status: 'CONFIRMED' }]) : of([]));
+    const patientFixture = TestBed.createComponent(AppointmentsPage);
+    patientFixture.detectChanges();
+    await patientFixture.whenStable();
+    patientFixture.detectChanges();
+    expect(patientFixture.nativeElement.textContent).not.toContain('Reschedule');
+    patientFixture.destroy();
+    auth.account.mockReturnValue({ id: 4, role: 'DOCTOR' });
+    api.get.mockImplementation((path: string) => path === '/appointments' ? of([original]) : of([]));
+    const doctorFixture = TestBed.createComponent(AppointmentsPage);
+    doctorFixture.detectChanges();
+    await doctorFixture.whenStable();
+    doctorFixture.detectChanges();
+    expect(doctorFixture.nativeElement.textContent).not.toContain('Reschedule');
+  });
+
+  it('opens the linked appointment and displays its rescheduling history', async () => {
+    TestBed.overrideProvider(ActivatedRoute, { useValue: { snapshot: { queryParamMap: convertToParamMap({ appointmentId: '1' }) } } });
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([original]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General' }]);
+      if (path.endsWith('/reschedule-history')) return of([{
+        id: 10, actorId: 2, actorRole: 'PATIENT', previousStartsAt: original.startsAt,
+        newStartsAt: target, changedAt: '2027-01-01T10:00:00Z',
+      }]);
+      return of([]);
+    });
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    expect(TestBed.inject(ActivatedRoute).snapshot.queryParamMap.get('appointmentId')).toBe('1');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(root.textContent).toContain('Changed by Patient #2');
+    });
+    expect(api.get).toHaveBeenCalledWith('/appointments/1/reschedule-history');
+    expect(root.textContent).toContain('Rescheduling history');
+    expect(root.textContent).toContain(`From ${formatDate(original.startsAt, 'medium', 'en-US')}`);
+    expect(root.textContent).toContain(`To ${formatDate(target, 'medium', 'en-US')}`);
+    expect(root.textContent).toContain('Notes');
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Refresh history')!.click();
+    await fixture.whenStable();
+    expect(api.get.mock.calls.filter(([path]) => path.endsWith('/reschedule-history'))).toHaveLength(2);
+  });
+
+  it('keeps visit details available when history fails and allows retry', async () => {
+    let historyFails = true;
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([original]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General' }]);
+      if (path.endsWith('/reschedule-history') && historyFails) return throwError(() => new Error('offline'));
+      return of([]);
+    });
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'View details')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Retry loading history');
+    expect(root.textContent).toContain('No notes yet.');
+    historyFails = false;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.includes('Retry loading history'))!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('No rescheduling history recorded');
+    expect(root.textContent).not.toContain('Retry loading history');
+  });
+
+  it('does not show an earlier appointment’s late history after switching visits', async () => {
+    const firstHistory = new Subject<unknown[]>();
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([original, { ...original, id: 2 }]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General' }]);
+      if (path === '/appointments/1/reschedule-history') return firstHistory;
+      if (path === '/appointments/2/reschedule-history') return of([{
+        id: 20, actorId: 2, actorRole: 'PATIENT', previousStartsAt: original.startsAt,
+        newStartsAt: target, changedAt: '2027-01-01T10:00:00Z',
+      }]);
+      return of([]);
+    });
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const detailsButtons = Array.from(root.querySelectorAll('button'))
+      .filter(button => button.textContent?.trim() === 'View details');
+    detailsButtons[0].click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    detailsButtons[1].click();
+    await fixture.whenStable();
+    firstHistory.next([{ id: 10, actorId: 999, actorRole: 'PATIENT', previousStartsAt: original.startsAt,
+      newStartsAt: target, changedAt: '2027-01-01T10:00:00Z' }]);
+    firstHistory.complete();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Changed by Patient #2');
+    expect(root.textContent).not.toContain('Patient #999');
+  });
+
+  it('lets a patient request and withdraw a new time for a confirmed visit', async () => {
+    const confirmed = { ...original, status: 'CONFIRMED' };
+    const pending = { id: 7, appointmentId: 1, proposedStartsAt: target, status: 'PENDING',
+      requestedAt: '2027-01-01T10:00:00Z', resolvedAt: null };
+    let submitted = false;
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([confirmed]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General' }]);
+      if (path.includes('/slots?')) return of([target]);
+      if (path.endsWith('/reschedule-requests')) return of(submitted ? [pending] : []);
+      return of([]);
+    });
+    api.post.mockImplementation((path: string) => {
+      if (path.endsWith('/withdraw')) return of({ ...pending, status: 'WITHDRAWN', resolvedAt: '2027-01-01T11:00:00Z' });
+      submitted = true;
+      return of(pending);
+    });
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'View details')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Request a new time')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('The proposed slot is not reserved.');
+    const select = root.querySelector<HTMLSelectElement>('select[name="rescheduleStartsAt"]')!;
+    select.value = target;
+    select.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    root.querySelector('form')!.dispatchEvent(new Event('submit'));
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(root.textContent).toContain('Request sent. Your appointment stays unchanged');
+      expect(root.textContent).toContain('Withdraw request');
+    });
+    expect(api.post).toHaveBeenCalledWith('/appointments/1/reschedule-requests', { startsAt: target });
+    expect(api.patch).not.toHaveBeenCalled();
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Withdraw request')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(api.post).toHaveBeenCalledWith('/appointments/1/reschedule-requests/7/withdraw', {});
+    expect(root.textContent).toContain('WITHDRAWN');
+    expect(root.textContent).toContain('Request a new time');
+  });
+
+  it('lets the doctor accept a pending request and updates the appointment', async () => {
+    auth.account.mockReturnValue({ id: 4, role: 'DOCTOR' });
+    const confirmed = { ...original, status: 'CONFIRMED' };
+    const pending = { id: 7, appointmentId: 1, proposedStartsAt: target, status: 'PENDING',
+      requestedAt: '2027-01-01T10:00:00Z', resolvedAt: null };
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([confirmed]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General' }]);
+      if (path.endsWith('/reschedule-requests')) return of([pending]);
+      return of([]);
+    });
+    api.post.mockReturnValue(of({ ...pending, status: 'ACCEPTED', resolvedAt: '2027-01-01T11:00:00Z' }));
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'View details')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('This slot is not reserved.');
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Accept request')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(api.post).toHaveBeenCalledWith('/appointments/1/reschedule-requests/7/accept', {});
+    expect(root.textContent).toContain('Request accepted and appointment rescheduled.');
+    expect(root.textContent).toContain(formatDate(target, 'shortTime', 'en-US'));
+    expect(root.textContent).toContain('ACCEPTED');
+    expect(root.textContent).not.toContain('Accept request');
+  });
+
+  it('keeps a request pending when approval conflicts with availability', async () => {
+    auth.account.mockReturnValue({ id: 4, role: 'DOCTOR' });
+    const pending = { id: 7, appointmentId: 1, proposedStartsAt: target, status: 'PENDING',
+      requestedAt: '2027-01-01T10:00:00Z', resolvedAt: null };
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([{ ...original, status: 'CONFIRMED' }]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General' }]);
+      return path.endsWith('/reschedule-requests') ? of([pending]) : of([]);
+    });
+    api.post.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409 })));
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'View details')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Accept request')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('The request or proposed slot has changed');
+    expect(root.textContent).toContain('PENDING');
+    expect(root.textContent).toContain('Decline request');
+    expect(root.textContent).toContain(formatDate(original.startsAt, 'shortTime', 'en-US'));
+    expect(root.textContent).not.toContain('Request accepted and appointment rescheduled.');
+    api.post.mockReturnValue(of({ ...pending, status: 'DECLINED', resolvedAt: '2027-01-01T11:00:00Z' }));
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Decline request')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(api.post).toHaveBeenCalledWith('/appointments/1/reschedule-requests/7/decline', {});
+    expect(root.textContent).toContain('DECLINED');
+    expect(root.textContent).toContain('Request declined.');
+  });
+});

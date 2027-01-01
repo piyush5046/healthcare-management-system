@@ -1,0 +1,1097 @@
+package com.healthcare;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.healthcare.entity.UserAccount;
+import com.healthcare.repository.UserAccountRepository;
+import com.healthcare.service.AppointmentService;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.NestedExceptionUtils;
+import org.springframework.dao.DataAccessException;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@TestPropertySource(properties = {
+        "spring.datasource.url=jdbc:h2:mem:appointments_test;DB_CLOSE_DELAY=-1",
+        "spring.datasource.username=sa",
+        "spring.datasource.password=",
+        "spring.datasource.driver-class-name=org.h2.Driver",
+        "spring.jpa.hibernate.ddl-auto=create-drop",
+        "app.jwt-secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+})
+class AppointmentIntegrationTest extends DatabaseTestSupport {
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper json;
+    @Autowired UserAccountRepository users;
+    @Autowired PasswordEncoder passwords;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired AppointmentService appointmentService;
+
+    @BeforeEach
+    void admin() {
+        if (!users.existsByEmail("admin@example.com")) {
+            users.save(new UserAccount("admin@example.com", passwords.encode("admin-password-123"), UserAccount.Role.ADMIN));
+        }
+    }
+
+    @Test
+    void doctorBookingAndStatusWorkflowEnforcesOwnership() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("patient@example.com");
+        register("other@example.com");
+        String patient = login("patient@example.com", "patient-password-123");
+        String other = login("other@example.com", "patient-password-123");
+        mvc.perform(get("/patients/me").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isNotFound());
+        send(put("/patients/me"), patient, Map.of("name", "Demo Patient", "phone", "555-0101"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("Demo Patient"));
+        mvc.perform(get("/patients/me").header("Authorization", "Bearer " + other))
+                .andExpect(status().isNotFound());
+        Map<String, String> doctor = Map.of("email", "doctor@example.com", "password", "doctor-password-123",
+                "name", "Demo Doctor", "specialization", "General");
+        send(post("/doctors"), patient, doctor).andExpect(status().isForbidden());
+        long doctorId = body(send(post("/doctors"), admin, doctor).andExpect(status().isCreated())).get("id").asLong();
+        String doctorToken = login("doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctorToken);
+        mvc.perform(get("/doctors").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.name == 'Demo Doctor')]").isNotEmpty());
+        long nextSlot = (Instant.now().getEpochSecond() / 1800 + 2) * 1800;
+        Map<String, Object> booking = Map.of("doctorId", doctorId, "startsAt", Instant.ofEpochSecond(nextSlot).toString());
+        long appointmentId = body(send(post("/appointments"), patient, booking).andExpect(status().isCreated()))
+                .get("id").asLong();
+        JsonNode doctorNotifications = body(mvc.perform(get("/notifications").header("Authorization", "Bearer " + doctorToken))
+                .andExpect(status().isOk()));
+        assertEquals("APPOINTMENT_BOOKED", doctorNotifications.get(0).get("type").asText());
+        long notificationId = doctorNotifications.get(0).get("id").asLong();
+        send(patch("/notifications/" + notificationId + "/read"), other, Map.of()).andExpect(status().isNotFound());
+        send(patch("/notifications/" + notificationId + "/read"), doctorToken, Map.of())
+                .andExpect(status().isOk()).andExpect(jsonPath("$.readAt").isNotEmpty());
+        send(patch("/notifications/" + notificationId + "/read"), doctorToken, Map.of())
+                .andExpect(status().isOk()).andExpect(jsonPath("$.readAt").isNotEmpty());
+        send(post("/appointments"), other, booking).andExpect(status().isConflict());
+        Map<String, Object> invoice = Map.of("appointmentId", appointmentId, "amount", 125.50, "currency", "USD");
+        send(post("/invoices"), patient, invoice).andExpect(status().isForbidden());
+        send(post("/invoices"), admin, invoice).andExpect(status().isConflict());
+        mvc.perform(get("/appointments").header("Authorization", "Bearer " + other))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        String statusPath = "/appointments/" + appointmentId + "/status";
+        send(patch(statusPath), other, Map.of("status", "CANCELLED")).andExpect(status().isNotFound());
+        send(patch(statusPath), patient, Map.of("status", "COMPLETED")).andExpect(status().isConflict());
+        String prescriptionPath = "/appointments/" + appointmentId + "/prescriptions";
+        Map<String, String> prescription = Map.of("medication", "Demo medication", "dosage", "Demo dosage",
+                "instructions", "Synthetic example only");
+        send(post(prescriptionPath), doctorToken, prescription).andExpect(status().isConflict());
+        send(post(prescriptionPath), patient, prescription).andExpect(status().isForbidden());
+        send(patch(statusPath), doctorToken, Map.of("status", "CONFIRMED")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"));
+        String notesPath = "/appointments/" + appointmentId + "/notes";
+        send(post(notesPath), patient, Map.of("content", "Synthetic note")).andExpect(status().isForbidden());
+        send(post(notesPath), doctorToken, Map.of("content", "Synthetic note")).andExpect(status().isCreated());
+        mvc.perform(get(notesPath).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].content").value("Synthetic note"));
+        mvc.perform(get(notesPath).header("Authorization", "Bearer " + other))
+                .andExpect(status().isNotFound());
+        send(post(prescriptionPath), doctorToken, prescription).andExpect(status().isCreated());
+        mvc.perform(get(prescriptionPath).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].medication").value("Demo medication"));
+        mvc.perform(get(prescriptionPath).header("Authorization", "Bearer " + other))
+                .andExpect(status().isNotFound());
+        send(patch(statusPath), doctorToken, Map.of("status", "COMPLETED")).andExpect(status().isOk());
+        send(patch(statusPath), patient, Map.of("status", "CANCELLED")).andExpect(status().isConflict());
+        send(post("/invoices"), admin, Map.of("appointmentId", appointmentId, "amount", -1, "currency", "USD"))
+                .andExpect(status().isBadRequest());
+        send(post("/invoices"), admin, Map.of("appointmentId", appointmentId, "amount", 1, "currency", "usd"))
+                .andExpect(status().isBadRequest());
+        long invoiceId = body(send(post("/invoices"), admin, invoice).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("OPEN"))).get("id").asLong();
+        send(post("/invoices"), admin, invoice).andExpect(status().isConflict());
+        mvc.perform(get("/invoices").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(invoiceId));
+        mvc.perform(get("/invoices").header("Authorization", "Bearer " + other))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        send(patch("/invoices/" + invoiceId + "/mark-paid"), patient, Map.of()).andExpect(status().isForbidden());
+        send(patch("/invoices/" + invoiceId + "/mark-paid"), admin, Map.of())
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PAID"))
+                .andExpect(jsonPath("$.paidAt").isNotEmpty());
+        send(patch("/invoices/" + invoiceId + "/mark-paid"), admin, Map.of()).andExpect(status().isConflict());
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].type").value("INVOICE_MARKED_PAID"))
+                .andExpect(jsonPath("$[0].resourceId").value(invoiceId));
+        mvc.perform(get("/audit-events").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/audit-events").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.action == 'INVOICE_MARKED_PAID')]").isNotEmpty())
+                .andExpect(jsonPath("$[?(@.action == 'NOTE_CREATED')]").isNotEmpty())
+                .andExpect(jsonPath("$[?(@.action == 'PRESCRIPTIONS_READ')]").isNotEmpty())
+                .andExpect(jsonPath("$[0].content").doesNotExist());
+        Map<String, Object> otherSlot = Map.of("doctorId", doctorId,
+                "startsAt", Instant.ofEpochSecond(nextSlot + 1800).toString());
+        long cancelledId = body(send(post("/appointments"), patient, otherSlot).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(patch("/appointments/" + cancelledId + "/status"), patient, Map.of("status", "CANCELLED"))
+                .andExpect(status().isOk());
+        send(post("/appointments"), other, otherSlot).andExpect(status().isCreated());
+    }
+
+    @Test
+    void simultaneousBookingsCannotReserveTheSameSlot() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("concurrent1@example.com");
+        register("concurrent2@example.com");
+        String first = login("concurrent1@example.com", "patient-password-123");
+        String second = login("concurrent2@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin,
+                Map.of("email", "concurrent-doctor@example.com", "password", "doctor-password-123",
+                        "name", "Concurrent Doctor", "specialization", "General"))
+                .andExpect(status().isCreated())).get("id").asLong();
+        allowAllWeek(login("concurrent-doctor@example.com", "doctor-password-123"));
+        long slot = (Instant.now().getEpochSecond() / 1800 + 2) * 1800;
+        Map<String, Object> booking = Map.of("doctorId", doctorId, "startsAt", Instant.ofEpochSecond(slot).toString());
+        var executor = Executors.newFixedThreadPool(2);
+        var start = new CountDownLatch(1);
+        try {
+            var one = executor.submit(() -> {
+                start.await();
+                return send(post("/appointments"), first, booking).andReturn().getResponse().getStatus();
+            });
+            var two = executor.submit(() -> {
+                start.await();
+                return send(post("/appointments"), second, booking).andReturn().getResponse().getStatus();
+            });
+            start.countDown();
+            assertEquals(java.util.List.of(201, 409),
+                    java.util.stream.Stream.of(one.get(15, TimeUnit.SECONDS), two.get(15, TimeUnit.SECONDS)).sorted().toList());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void weeklyAvailabilityControlsNewBookingsAndLeavesExistingVisitsIntact() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("availability-patient@example.com");
+        String patient = login("availability-patient@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin,
+                Map.of("email", "availability-doctor@example.com", "password", "doctor-password-123",
+                        "name", "Availability Doctor", "specialization", "General"))
+                .andExpect(status().isCreated())).get("id").asLong();
+        String doctor = login("availability-doctor@example.com", "doctor-password-123");
+        var date = java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(2);
+        Instant slot = date.atTime(10, 0).toInstant(java.time.ZoneOffset.UTC);
+        Map<String, Object> booking = Map.of("doctorId", doctorId, "startsAt", slot.toString());
+        send(post("/appointments"), patient, booking).andExpect(status().isConflict());
+        Map<String, Object> schedule = Map.of("windows", List.of(
+                Map.of("day", date.getDayOfWeek().name(), "startMinute", 600, "endMinute", 660)));
+        send(put("/doctors/me/availability"), patient, schedule).andExpect(status().isForbidden());
+        send(put("/doctors/me/availability"), admin, schedule).andExpect(status().isForbidden());
+        send(put("/doctors/me/availability"), doctor, schedule).andExpect(status().isOk());
+        mvc.perform(get("/doctors/me/availability").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.windows[0].startMinute").value(600));
+        mvc.perform(get("/doctors/" + doctorId + "/slots").param("date", date.toString())
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2));
+        mvc.perform(get("/doctors/" + doctorId + "/slots").param("date", "not-a-date")
+                        .header("Authorization", "Bearer " + patient)).andExpect(status().isBadRequest());
+        mvc.perform(get("/doctors/" + doctorId + "/slots").param("date", "9999-12-31")
+                        .header("Authorization", "Bearer " + patient)).andExpect(status().isBadRequest());
+        send(post("/appointments"), patient, Map.of("doctorId", doctorId, "startsAt", slot.plusSeconds(3600).toString()))
+                .andExpect(status().isConflict());
+        long appointment = body(send(post("/appointments"), patient, booking).andExpect(status().isCreated()))
+                .get("id").asLong();
+        mvc.perform(get("/doctors/" + doctorId + "/slots").param("date", date.toString())
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+        send(put("/doctors/me/availability"), doctor, Map.of("windows", List.of(
+                Map.of("day", date.getDayOfWeek().name(), "startMinute", 600, "endMinute", 660),
+                Map.of("day", date.getDayOfWeek().name(), "startMinute", 630, "endMinute", 690))))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/doctors/me/availability").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.windows.length()").value(1));
+        send(put("/doctors/me/availability"), doctor, Map.of("windows", List.of(
+                Map.of("day", date.getDayOfWeek().name(), "startMinute", 601, "endMinute", 660))))
+                .andExpect(status().isBadRequest());
+        send(put("/doctors/me/availability"), doctor, Map.of("windows", List.of(
+                Map.of("day", date.getDayOfWeek().name(), "startMinute", 600))))
+                .andExpect(status().isBadRequest());
+        send(put("/doctors/me/availability"), doctor, Map.of("windows", List.of())).andExpect(status().isOk());
+        mvc.perform(get("/appointments").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.id == " + appointment + ")]").isNotEmpty());
+        send(patch("/appointments/" + appointment + "/status"), patient, Map.of("status", "CANCELLED"))
+                .andExpect(status().isOk());
+        send(post("/appointments"), patient, booking).andExpect(status().isConflict());
+        send(put("/doctors/me/availability"), doctor, schedule).andExpect(status().isOk());
+        mvc.perform(get("/doctors/" + doctorId + "/slots").param("date", date.toString())
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2));
+    }
+
+    @Test
+    void scheduleChangesAndBookingAreSerialized() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("schedule-race-patient@example.com");
+        String patient = login("schedule-race-patient@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin,
+                Map.of("email", "schedule-race-doctor@example.com", "password", "doctor-password-123",
+                        "name", "Race Doctor", "specialization", "General"))
+                .andExpect(status().isCreated())).get("id").asLong();
+        String doctor = login("schedule-race-doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctor);
+        Instant slot = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        var executor = Executors.newFixedThreadPool(2);
+        var start = new CountDownLatch(1);
+        try {
+            var booking = executor.submit(() -> {
+                start.await();
+                return send(post("/appointments"), patient, Map.of("doctorId", doctorId, "startsAt", slot.toString()))
+                        .andReturn().getResponse().getStatus();
+            });
+            var close = executor.submit(() -> {
+                start.await();
+                return send(put("/doctors/me/availability"), doctor, Map.of("windows", List.of()))
+                        .andReturn().getResponse().getStatus();
+            });
+            start.countDown();
+            int bookingStatus = booking.get(15, TimeUnit.SECONDS);
+            assertEquals(200, close.get(15, TimeUnit.SECONDS));
+            org.junit.jupiter.api.Assertions.assertTrue(bookingStatus == 201 || bookingStatus == 409);
+            send(post("/appointments"), patient, Map.of("doctorId", doctorId, "startsAt", slot.toString()))
+                    .andExpect(status().isConflict());
+            mvc.perform(get("/appointments").header("Authorization", "Bearer " + patient))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(bookingStatus == 201 ? 1 : 0));
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void timeOffBlocksSlotsWithoutChangingExistingAppointments() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("timeoff-patient@example.com");
+        String patient = login("timeoff-patient@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "timeoff-doctor@example.com", "password", "doctor-password-123",
+                "name", "Time Off Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(post("/doctors"), admin, Map.of("email", "other-timeoff-doctor@example.com", "password",
+                "doctor-password-123", "name", "Other Doctor", "specialization", "General"))
+                .andExpect(status().isCreated());
+        String doctor = login("timeoff-doctor@example.com", "doctor-password-123");
+        String otherDoctor = login("other-timeoff-doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctor);
+        var date = java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(2);
+        Instant nine = date.atTime(9, 0).toInstant(java.time.ZoneOffset.UTC);
+        long existing = body(send(post("/appointments"), patient, Map.of("doctorId", doctorId, "startsAt", nine.toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        Map<String, Object> block = Map.of("date", date.toString(), "startMinute", 540, "endMinute", 600);
+        send(post("/doctors/me/time-off/preview"), patient, block).andExpect(status().isForbidden());
+        send(post("/doctors/me/time-off"), patient, Map.of("block", block, "acknowledged", List.of())).andExpect(status().isForbidden());
+        send(post("/doctors/me/time-off"), admin, Map.of("block", block, "acknowledged", List.of())).andExpect(status().isForbidden());
+        send(post("/doctors/me/time-off/preview"), doctor, block).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].id").value(existing))
+                .andExpect(jsonPath("$[0].status").value("SCHEDULED"));
+        confirmTimeOff(doctor, block, List.of()).andExpect(status().isConflict());
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        long first = body(confirmTimeOff(doctor, block, List.of(ack(existing, nine, "SCHEDULED")))
+                .andExpect(status().isCreated()))
+                .get("id").asLong();
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].type").value("APPOINTMENT_TIME_OFF_CONFLICT"))
+                .andExpect(jsonPath("$[0].resourceId").value(existing));
+        send(delete("/doctors/me/time-off/" + first), otherDoctor, Map.of()).andExpect(status().isNotFound());
+        send(delete("/doctors/me/time-off/" + first), patient, Map.of()).andExpect(status().isForbidden());
+        long second = body(confirmTimeOff(doctor,
+                Map.of("date", date.toString(), "startMinute", 570, "endMinute", 630), List.of())
+                .andExpect(status().isCreated())).get("id").asLong();
+        confirmTimeOff(doctor, Map.of("date", date.toString(), "startMinute", 541, "endMinute", 600), List.of())
+                .andExpect(status().isBadRequest());
+        confirmTimeOff(doctor, Map.of("date", date.toString(), "startMinute", 600, "endMinute", 600), List.of())
+                .andExpect(status().isBadRequest());
+        confirmTimeOff(doctor, Map.of("date", "9999-12-31", "startMinute", 0, "endMinute", 1440), List.of())
+                .andExpect(status().isBadRequest());
+        confirmTimeOff(doctor, Map.of("startMinute", 0, "endMinute", 1440), List.of())
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/doctors/me/time-off").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2));
+        mvc.perform(get("/doctors/" + doctorId + "/slots").param("date", date.toString())
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(45));
+        mvc.perform(get("/doctors/" + doctorId + "/slots").param("date", date.plusWeeks(1).toString())
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(48));
+        send(post("/appointments"), patient, Map.of("doctorId", doctorId, "startsAt", nine.plusSeconds(1800).toString()))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/appointments").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.id == " + existing + " && @.status == 'SCHEDULED')]").isNotEmpty());
+        send(delete("/doctors/me/time-off/" + first), doctor, Map.of()).andExpect(status().isNoContent());
+        send(post("/appointments"), patient, Map.of("doctorId", doctorId, "startsAt", nine.plusSeconds(1800).toString()))
+                .andExpect(status().isConflict());
+        long adjacent = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", nine.plusSeconds(5400).toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        send(delete("/doctors/me/time-off/" + second), doctor, Map.of()).andExpect(status().isNoContent());
+        send(delete("/doctors/me/time-off/" + second), doctor, Map.of()).andExpect(status().isNotFound());
+        long reopened = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", nine.plusSeconds(1800).toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        confirmTimeOff(doctor, Map.of("date", date.toString(), "startMinute", 0, "endMinute", 1440),
+                List.of(ack(existing, nine, "SCHEDULED"), ack(adjacent, nine.plusSeconds(5400), "SCHEDULED"),
+                        ack(reopened, nine.plusSeconds(1800), "SCHEDULED")))
+                .andExpect(status().isCreated());
+        mvc.perform(get("/doctors/" + doctorId + "/slots").param("date", date.toString())
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/audit-events").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.action == 'TIME_OFF_ADDED')]").isNotEmpty())
+                .andExpect(jsonPath("$[?(@.action == 'TIME_OFF_REMOVED')]").isNotEmpty());
+    }
+
+    @Test
+    void timeOffAndBookingAreSerialized() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("timeoff-race-patient@example.com");
+        String patient = login("timeoff-race-patient@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "timeoff-race-doctor@example.com", "password", "doctor-password-123",
+                "name", "Time Off Race Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("timeoff-race-doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctor);
+        var date = java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(2);
+        Instant slot = date.atTime(9, 0).toInstant(java.time.ZoneOffset.UTC);
+        Map<String, Object> booking = Map.of("doctorId", doctorId, "startsAt", slot.toString());
+        var executor = Executors.newFixedThreadPool(2);
+        var start = new CountDownLatch(1);
+        try {
+            var book = executor.submit(() -> {
+                start.await();
+                return send(post("/appointments"), patient, booking).andReturn().getResponse().getStatus();
+            });
+            var block = executor.submit(() -> {
+                start.await();
+                return confirmTimeOff(doctor,
+                        Map.of("date", date.toString(), "startMinute", 540, "endMinute", 570), List.of())
+                        .andReturn().getResponse().getStatus();
+            });
+            start.countDown();
+            int bookStatus = book.get(15, TimeUnit.SECONDS);
+            int blockStatus = block.get(15, TimeUnit.SECONDS);
+            org.junit.jupiter.api.Assertions.assertTrue(bookStatus == 201 || bookStatus == 409);
+            assertEquals(bookStatus == 201 ? 409 : 201, blockStatus);
+            if (bookStatus == 201) {
+                JsonNode preview = body(send(post("/doctors/me/time-off/preview"), doctor,
+                        Map.of("date", date.toString(), "startMinute", 540, "endMinute", 570))
+                        .andExpect(status().isOk()));
+                confirmTimeOff(doctor, Map.of("date", date.toString(), "startMinute", 540, "endMinute", 570),
+                        List.of(ack(preview.get(0).get("id").asLong(), slot, "SCHEDULED")))
+                        .andExpect(status().isCreated());
+            }
+            send(post("/appointments"), patient, booking).andExpect(status().isConflict());
+            mvc.perform(get("/appointments").header("Authorization", "Bearer " + patient))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(bookStatus == 201 ? 1 : 0));
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void timeOffRequiresCurrentConflictReviewAndNotifiesOnlyAffectedPatients() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("conflict-patient@example.com");
+        register("unaffected-patient@example.com");
+        String patient = login("conflict-patient@example.com", "patient-password-123");
+        String other = login("unaffected-patient@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "conflict-doctor@example.com", "password", "doctor-password-123",
+                "name", "Conflict Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("conflict-doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctor);
+        var date = java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(2);
+        Instant start = date.atTime(9, 0).toInstant(java.time.ZoneOffset.UTC);
+        long affected = body(send(post("/appointments"), patient, Map.of("doctorId", doctorId, "startsAt", start.toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        long cancelled = body(send(post("/appointments"), other,
+                Map.of("doctorId", doctorId, "startsAt", start.plusSeconds(1800).toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        send(patch("/appointments/" + cancelled + "/status"), other, Map.of("status", "CANCELLED"))
+                .andExpect(status().isOk());
+        long completed = body(send(post("/appointments"), other,
+                Map.of("doctorId", doctorId, "startsAt", start.plusSeconds(3600).toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        send(patch("/appointments/" + completed + "/status"), doctor, Map.of("status", "CONFIRMED")).andExpect(status().isOk());
+        send(patch("/appointments/" + completed + "/status"), doctor, Map.of("status", "COMPLETED")).andExpect(status().isOk());
+        send(post("/appointments"), other, Map.of("doctorId", doctorId, "startsAt", start.plusSeconds(7200).toString()))
+                .andExpect(status().isCreated());
+
+        Map<String, Object> block = Map.of("date", date.toString(), "startMinute", 540, "endMinute", 660);
+        send(post("/doctors/me/time-off/preview"), doctor, block).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].id").value(affected))
+                .andExpect(jsonPath("$[0].status").value("SCHEDULED"));
+        send(patch("/appointments/" + affected + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        confirmTimeOff(doctor, block, List.of(ack(affected, start, "SCHEDULED")))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/doctors/me/time-off").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.type == 'APPOINTMENT_TIME_OFF_CONFLICT')]").isEmpty());
+        confirmTimeOff(doctor, block, List.of(ack(affected, start, "CONFIRMED")))
+                .andExpect(status().isCreated());
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.type == 'APPOINTMENT_TIME_OFF_CONFLICT' && @.resourceId == "
+                        + affected + ")]").isNotEmpty());
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + other))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.type == 'APPOINTMENT_TIME_OFF_CONFLICT')]").isEmpty());
+        mvc.perform(get("/appointments").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.id == " + affected + " && @.status == 'CONFIRMED')]").isNotEmpty());
+    }
+
+    @Test
+    void patientReschedulesOnlyOwnedScheduledAppointmentsAndNotifiesDoctor() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("reschedule-patient@example.com");
+        register("reschedule-other@example.com");
+        String patient = login("reschedule-patient@example.com", "patient-password-123");
+        String other = login("reschedule-other@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "reschedule-doctor@example.com", "password", "doctor-password-123",
+                "name", "Reschedule Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("reschedule-doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctor);
+        var date = java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(2);
+        Instant original = date.atTime(9, 0).toInstant(java.time.ZoneOffset.UTC);
+        Instant target = original.plusSeconds(1800);
+        Instant occupied = original.plusSeconds(3600);
+        long appointment = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", original.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(post("/appointments"), other, Map.of("doctorId", doctorId, "startsAt", occupied.toString()))
+                .andExpect(status().isCreated());
+        String path = "/appointments/" + appointment + "/reschedule";
+        send(patch(path), other, Map.of("startsAt", target.toString())).andExpect(status().isNotFound());
+        send(patch(path), doctor, Map.of("startsAt", target.toString())).andExpect(status().isForbidden());
+        send(patch(path), admin, Map.of("startsAt", target.toString())).andExpect(status().isForbidden());
+        send(patch(path), patient, Map.of()).andExpect(status().isBadRequest());
+        send(patch(path), patient, Map.of("startsAt", target.plusSeconds(1).toString())).andExpect(status().isBadRequest());
+        send(patch(path), patient, Map.of("startsAt", "2000-01-01T00:00:00Z")).andExpect(status().isBadRequest());
+        send(patch(path), patient, Map.of("startsAt", occupied.toString())).andExpect(status().isConflict());
+        confirmTimeOff(doctor, Map.of("date", date.toString(), "startMinute", 660, "endMinute", 690), List.of())
+                .andExpect(status().isCreated());
+        send(patch(path), patient, Map.of("startsAt", original.plusSeconds(7200).toString())).andExpect(status().isConflict());
+        send(put("/doctors/me/availability"), doctor, Map.of("windows", List.of())).andExpect(status().isOk());
+        send(patch(path), patient, Map.of("startsAt", target.toString())).andExpect(status().isConflict());
+        allowAllWeek(doctor);
+        mvc.perform(get("/appointments").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].startsAt").value(original.toString()));
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.type == 'APPOINTMENT_RESCHEDULED')]").isEmpty());
+        send(patch(path), patient, Map.of("startsAt", target.toString())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(appointment)).andExpect(jsonPath("$.doctorId").value(doctorId))
+                .andExpect(jsonPath("$.startsAt").value(target.toString())).andExpect(jsonPath("$.status").value("SCHEDULED"));
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.type == 'APPOINTMENT_RESCHEDULED' && @.resourceId == " + appointment + ")]").isNotEmpty());
+        mvc.perform(get("/audit-events").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.action == 'APPOINTMENT_RESCHEDULED')]").isNotEmpty());
+        send(post("/appointments"), other, Map.of("doctorId", doctorId, "startsAt", original.toString()))
+                .andExpect(status().isCreated());
+        send(patch("/appointments/" + appointment + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        send(patch(path), patient, Map.of("startsAt", target.plusSeconds(7200).toString())).andExpect(status().isConflict());
+        send(patch("/appointments/" + appointment + "/status"), doctor, Map.of("status", "COMPLETED"))
+                .andExpect(status().isOk());
+        send(patch(path), patient, Map.of("startsAt", target.plusSeconds(7200).toString())).andExpect(status().isConflict());
+        long cancelled = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", target.plusSeconds(7200).toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        send(patch("/appointments/" + cancelled + "/status"), patient, Map.of("status", "CANCELLED"))
+                .andExpect(status().isOk());
+        send(patch("/appointments/" + cancelled + "/reschedule"), patient,
+                Map.of("startsAt", target.plusSeconds(9000).toString())).andExpect(status().isConflict());
+    }
+
+    @Test
+    void reschedulingAndBookingTheSameSlotAreSerialized() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("move-race-patient@example.com");
+        register("move-race-other@example.com");
+        String patient = login("move-race-patient@example.com", "patient-password-123");
+        String other = login("move-race-other@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "move-race-doctor@example.com", "password", "doctor-password-123",
+                "name", "Move Race Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("move-race-doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctor);
+        Instant original = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        Instant target = original.plusSeconds(1800);
+        long appointment = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", original.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        var executor = Executors.newFixedThreadPool(2);
+        var start = new CountDownLatch(1);
+        try {
+            var move = executor.submit(() -> {
+                start.await();
+                return send(patch("/appointments/" + appointment + "/reschedule"), patient,
+                        Map.of("startsAt", target.toString())).andReturn().getResponse().getStatus();
+            });
+            var book = executor.submit(() -> {
+                start.await();
+                return send(post("/appointments"), other, Map.of("doctorId", doctorId, "startsAt", target.toString()))
+                        .andReturn().getResponse().getStatus();
+            });
+            start.countDown();
+            int moveStatus = move.get(15, TimeUnit.SECONDS);
+            int bookStatus = book.get(15, TimeUnit.SECONDS);
+            org.junit.jupiter.api.Assertions.assertTrue(moveStatus == 200 || moveStatus == 409);
+            assertEquals(moveStatus == 200 ? 409 : 201, bookStatus);
+            mvc.perform(get("/appointments").header("Authorization", "Bearer " + patient))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].startsAt").value((moveStatus == 200 ? target : original).toString()));
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void movedConflictRequiresAnotherTimeOffReview() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("move-conflict-patient@example.com");
+        String patient = login("move-conflict-patient@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "move-conflict-doctor@example.com", "password", "doctor-password-123",
+                "name", "Move Conflict Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("move-conflict-doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctor);
+        var date = java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(2);
+        Instant original = date.atTime(9, 0).toInstant(java.time.ZoneOffset.UTC);
+        Instant target = original.plusSeconds(1800);
+        long appointment = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", original.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        Map<String, Object> block = Map.of("date", date.toString(), "startMinute", 540, "endMinute", 600);
+        send(post("/doctors/me/time-off/preview"), doctor, block).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].startsAt").value(original.toString()));
+        send(patch("/appointments/" + appointment + "/reschedule"), patient, Map.of("startsAt", target.toString()))
+                .andExpect(status().isOk());
+        confirmTimeOff(doctor, block, List.of(ack(appointment, original, "SCHEDULED"))).andExpect(status().isConflict());
+        confirmTimeOff(doctor, block, List.of(ack(appointment, target, "SCHEDULED"))).andExpect(status().isCreated());
+    }
+
+    @Test
+    void reschedulingHistoryIsOrderedAndAvailableOnlyToParticipants() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("history-patient@example.com");
+        register("history-other@example.com");
+        String patient = login("history-patient@example.com", "patient-password-123");
+        String other = login("history-other@example.com", "patient-password-123");
+        long patientId = users.findByEmail("history-patient@example.com").orElseThrow().getId();
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "history-doctor@example.com", "password", "doctor-password-123",
+                "name", "History Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(post("/doctors"), admin, Map.of("email", "history-other-doctor@example.com", "password",
+                "doctor-password-123", "name", "Other Doctor", "specialization", "General"))
+                .andExpect(status().isCreated());
+        String doctor = login("history-doctor@example.com", "doctor-password-123");
+        String otherDoctor = login("history-other-doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctor);
+        Instant original = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        Instant first = original.plusSeconds(1800);
+        Instant second = first.plusSeconds(1800);
+        long appointment = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", original.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String historyPath = "/appointments/" + appointment + "/reschedule-history";
+        mvc.perform(get(historyPath).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get(historyPath)).andExpect(status().isUnauthorized());
+        mvc.perform(get(historyPath).header("Authorization", "Bearer " + other)).andExpect(status().isNotFound());
+        mvc.perform(get(historyPath).header("Authorization", "Bearer " + otherDoctor)).andExpect(status().isNotFound());
+        mvc.perform(get(historyPath).header("Authorization", "Bearer " + admin)).andExpect(status().isForbidden());
+        mvc.perform(get("/appointments/999999999/reschedule-history").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isNotFound());
+        send(patch("/appointments/" + appointment + "/reschedule"), patient, Map.of("startsAt", original.toString()))
+                .andExpect(status().isConflict());
+        mvc.perform(get(historyPath).header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        send(patch("/appointments/" + appointment + "/reschedule"), patient, Map.of("startsAt", first.toString()))
+                .andExpect(status().isOk());
+        send(patch("/appointments/" + appointment + "/reschedule"), patient, Map.of("startsAt", second.toString()))
+                .andExpect(status().isOk());
+        for (String token : List.of(patient, doctor)) {
+            mvc.perform(get(historyPath).header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                    .andExpect(jsonPath("$[0].actorId").value(patientId))
+                    .andExpect(jsonPath("$[0].actorRole").value("PATIENT"))
+                    .andExpect(jsonPath("$[0].previousStartsAt").value(first.toString()))
+                    .andExpect(jsonPath("$[0].newStartsAt").value(second.toString()))
+                    .andExpect(jsonPath("$[0].changedAt").isNotEmpty())
+                    .andExpect(jsonPath("$[1].previousStartsAt").value(original.toString()))
+                    .andExpect(jsonPath("$[1].newStartsAt").value(first.toString()));
+        }
+        send(patch("/appointments/" + appointment + "/status"), patient, Map.of("status", "CANCELLED"))
+                .andExpect(status().isOk());
+        mvc.perform(get(historyPath).header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2));
+    }
+
+    @Test
+    void rescheduleHistoryAndAppointmentRollBackIfNotificationFails() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("history-rollback@example.com");
+        String patient = login("history-rollback@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "history-rollback-doctor@example.com", "password", "doctor-password-123",
+                "name", "Rollback Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        allowAllWeek(login("history-rollback-doctor@example.com", "doctor-password-123"));
+        Instant original = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        Instant target = original.plusSeconds(1800);
+        long appointment = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", original.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        jdbc.execute("ALTER TABLE notifications ADD CONSTRAINT test_reject_reschedule CHECK " +
+                "(type <> 'APPOINTMENT_RESCHEDULED' OR resource_id <> " + appointment + ")");
+        try {
+            Long patientId = users.findByEmail("history-rollback@example.com").orElseThrow().getId();
+            var failure = assertThrows(DataAccessException.class,
+                    () -> appointmentService.reschedule(appointment, patientId, target));
+            SQLException databaseError = assertInstanceOf(SQLException.class, NestedExceptionUtils.getMostSpecificCause(failure));
+            org.junit.jupiter.api.Assertions.assertTrue(databaseError.getErrorCode() == 23513 || databaseError.getErrorCode() == 3819);
+        } finally {
+            jdbc.execute("ALTER TABLE notifications DROP CONSTRAINT test_reject_reschedule");
+        }
+        mvc.perform(get("/appointments").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].startsAt").value(original.toString()));
+        mvc.perform(get("/appointments/" + appointment + "/reschedule-history").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/audit-events").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.action == 'APPOINTMENT_RESCHEDULED' && @.resourceId == "
+                        + appointment + ")]").isEmpty());
+    }
+
+    @Test
+    void confirmedVisitRequestRequiresDoctorApprovalAndRetainsClinicalDetails() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("request-patient@example.com");
+        register("request-other@example.com");
+        String patient = login("request-patient@example.com", "patient-password-123");
+        String other = login("request-other@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "request-doctor@example.com", "password", "doctor-password-123",
+                "name", "Request Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(post("/doctors"), admin, Map.of("email", "request-other-doctor@example.com", "password",
+                "doctor-password-123", "name", "Other Request Doctor", "specialization", "General"))
+                .andExpect(status().isCreated());
+        String doctor = login("request-doctor@example.com", "doctor-password-123");
+        String otherDoctor = login("request-other-doctor@example.com", "doctor-password-123");
+        long doctorUserId = users.findByEmail("request-doctor@example.com").orElseThrow().getId();
+        allowAllWeek(doctor);
+        Instant original = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        Instant target = original.plusSeconds(1800);
+        long appointment = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", original.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String requestsPath = "/appointments/" + appointment + "/reschedule-requests";
+        send(post(requestsPath), patient, Map.of("startsAt", target.toString())).andExpect(status().isConflict());
+        send(patch("/appointments/" + appointment + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        send(post("/appointments/" + appointment + "/notes"), doctor, Map.of("content", "Synthetic pre-visit note"))
+                .andExpect(status().isCreated());
+        send(post("/appointments/" + appointment + "/prescriptions"), doctor,
+                Map.of("medication", "Demo", "dosage", "Demo", "instructions", "Synthetic"))
+                .andExpect(status().isCreated());
+        send(post(requestsPath), other, Map.of("startsAt", target.toString())).andExpect(status().isNotFound());
+        send(post(requestsPath), doctor, Map.of("startsAt", target.toString())).andExpect(status().isForbidden());
+        send(post(requestsPath), patient, Map.of()).andExpect(status().isBadRequest());
+        send(post(requestsPath), patient, Map.of("startsAt", "2000-01-01T00:00:00Z")).andExpect(status().isBadRequest());
+        send(post(requestsPath), patient, Map.of("startsAt", target.plusSeconds(1).toString())).andExpect(status().isBadRequest());
+        send(post(requestsPath), patient, Map.of("startsAt", original.toString())).andExpect(status().isConflict());
+        long requestId = body(send(post(requestsPath), patient, Map.of("startsAt", target.toString()))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.resolvedAt").isEmpty())).get("id").asLong();
+        send(post(requestsPath), patient, Map.of("startsAt", target.plusSeconds(1800).toString()))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/appointments").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].startsAt").value(original.toString()));
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.type == 'RESCHEDULE_REQUESTED' && @.resourceId == "
+                        + appointment + ")]").isNotEmpty());
+        mvc.perform(get(requestsPath).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].proposedStartsAt").value(target.toString()));
+        mvc.perform(get(requestsPath).header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("PENDING"));
+        mvc.perform(get(requestsPath).header("Authorization", "Bearer " + other)).andExpect(status().isNotFound());
+        mvc.perform(get(requestsPath).header("Authorization", "Bearer " + otherDoctor)).andExpect(status().isNotFound());
+        mvc.perform(get(requestsPath).header("Authorization", "Bearer " + admin)).andExpect(status().isForbidden());
+        String accept = requestsPath + "/" + requestId + "/accept";
+        send(post(accept), patient, Map.of()).andExpect(status().isForbidden());
+        send(post(accept), otherDoctor, Map.of()).andExpect(status().isNotFound());
+        send(post(requestsPath + "/" + requestId + "/withdraw"), other, Map.of()).andExpect(status().isNotFound());
+        send(post(accept), doctor, Map.of()).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACCEPTED")).andExpect(jsonPath("$.resolvedAt").isNotEmpty());
+        send(post(accept), doctor, Map.of()).andExpect(status().isConflict());
+        mvc.perform(get("/appointments").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].startsAt").value(target.toString()))
+                .andExpect(jsonPath("$[0].status").value("CONFIRMED"));
+        mvc.perform(get("/appointments/" + appointment + "/reschedule-history").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].actorId").value(doctorUserId))
+                .andExpect(jsonPath("$[0].actorRole").value("DOCTOR"))
+                .andExpect(jsonPath("$[0].previousStartsAt").value(original.toString()))
+                .andExpect(jsonPath("$[0].newStartsAt").value(target.toString()));
+        mvc.perform(get("/appointments/" + appointment + "/notes").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].content").value("Synthetic pre-visit note"));
+        mvc.perform(get("/appointments/" + appointment + "/prescriptions").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].medication").value("Demo"));
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.type == 'RESCHEDULE_REQUEST_ACCEPTED' && @.resourceId == "
+                        + appointment + ")]").isNotEmpty());
+        send(post("/appointments"), other, Map.of("doctorId", doctorId, "startsAt", original.toString()))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    void unavailableRequestsRemainPendingAndCanBeWithdrawnDeclinedOrClosed() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("request-state-patient@example.com");
+        register("request-state-other@example.com");
+        String patient = login("request-state-patient@example.com", "patient-password-123");
+        String other = login("request-state-other@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "request-state-doctor@example.com", "password", "doctor-password-123",
+                "name", "Request State Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("request-state-doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctor);
+        var date = java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(2);
+        Instant original = date.atTime(9, 0).toInstant(java.time.ZoneOffset.UTC);
+        Instant target = original.plusSeconds(1800);
+        long appointment = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", original.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(patch("/appointments/" + appointment + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        String path = "/appointments/" + appointment + "/reschedule-requests";
+        long first = body(send(post(path), patient, Map.of("startsAt", target.toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        send(post("/appointments"), other, Map.of("doctorId", doctorId, "startsAt", target.toString()))
+                .andExpect(status().isCreated());
+        send(post(path + "/" + first + "/accept"), doctor, Map.of()).andExpect(status().isConflict());
+        mvc.perform(get(path).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("PENDING"));
+        mvc.perform(get("/appointments").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].startsAt").value(original.toString()));
+        send(post(path + "/" + first + "/withdraw"), patient, Map.of())
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("WITHDRAWN"));
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.type == 'RESCHEDULE_REQUEST_WITHDRAWN')]").isNotEmpty());
+        long second = body(send(post(path), patient, Map.of("startsAt", original.plusSeconds(3600).toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        send(post(path + "/" + second + "/decline"), doctor, Map.of())
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DECLINED"));
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.type == 'RESCHEDULE_REQUEST_DECLINED')]").isNotEmpty());
+        long expired = body(send(post(path), patient, Map.of("startsAt", original.plusSeconds(5400).toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        jdbc.update("UPDATE appointment_reschedule_requests SET proposed_starts_at = ? WHERE id = ?",
+                java.sql.Timestamp.from(Instant.parse("2000-01-01T00:00:00Z")), expired);
+        send(post(path + "/" + expired + "/accept"), doctor, Map.of()).andExpect(status().isConflict());
+        mvc.perform(get(path).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("PENDING"));
+        send(post(path + "/" + expired + "/withdraw"), patient, Map.of()).andExpect(status().isOk());
+        long third = body(send(post(path), patient, Map.of("startsAt", original.plusSeconds(7200).toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        send(put("/doctors/me/availability"), doctor, Map.of("windows", List.of())).andExpect(status().isOk());
+        send(post(path + "/" + third + "/accept"), doctor, Map.of()).andExpect(status().isConflict());
+        allowAllWeek(doctor);
+        confirmTimeOff(doctor, Map.of("date", date.toString(), "startMinute", 660, "endMinute", 690), List.of())
+                .andExpect(status().isCreated());
+        send(post(path + "/" + third + "/accept"), doctor, Map.of()).andExpect(status().isConflict());
+        mvc.perform(get(path).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("PENDING"));
+        send(patch("/appointments/" + appointment + "/status"), patient, Map.of("status", "CANCELLED"))
+                .andExpect(status().isOk());
+        mvc.perform(get(path).header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("CLOSED"))
+                .andExpect(jsonPath("$[0].resolvedAt").isNotEmpty());
+        send(post(path + "/" + third + "/accept"), doctor, Map.of()).andExpect(status().isConflict());
+        long completed = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", original.plusSeconds(10800).toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        send(patch("/appointments/" + completed + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        String completedPath = "/appointments/" + completed + "/reschedule-requests";
+        send(post(completedPath), patient, Map.of("startsAt", original.plusSeconds(12600).toString()))
+                .andExpect(status().isCreated());
+        send(patch("/appointments/" + completed + "/status"), doctor, Map.of("status", "COMPLETED"))
+                .andExpect(status().isOk());
+        mvc.perform(get(completedPath).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("CLOSED"));
+    }
+
+    @Test
+    void concurrentRequestsAndCompetingBookingsAreSerialized() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("request-race-patient@example.com");
+        register("request-race-other@example.com");
+        String patient = login("request-race-patient@example.com", "patient-password-123");
+        String other = login("request-race-other@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "request-race-doctor@example.com", "password", "doctor-password-123",
+                "name", "Request Race Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("request-race-doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctor);
+        Instant original = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        Instant target = original.plusSeconds(1800);
+        long appointment = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", original.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(patch("/appointments/" + appointment + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        String path = "/appointments/" + appointment + "/reschedule-requests";
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var start = new CountDownLatch(1);
+            var first = executor.submit(() -> {
+                start.await();
+                return send(post(path), patient, Map.of("startsAt", target.toString())).andReturn().getResponse().getStatus();
+            });
+            var second = executor.submit(() -> {
+                start.await();
+                return send(post(path), patient, Map.of("startsAt", target.toString())).andReturn().getResponse().getStatus();
+            });
+            start.countDown();
+            assertEquals(List.of(201, 409),
+                    java.util.stream.Stream.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)).sorted().toList());
+            JsonNode requests = body(mvc.perform(get(path).header("Authorization", "Bearer " + patient)).andExpect(status().isOk()));
+            assertEquals(1, requests.size());
+            long request = requests.get(0).get("id").asLong();
+            var race = new CountDownLatch(1);
+            var accept = executor.submit(() -> {
+                race.await();
+                return send(post(path + "/" + request + "/accept"), doctor, Map.of()).andReturn().getResponse().getStatus();
+            });
+            var book = executor.submit(() -> {
+                race.await();
+                return send(post("/appointments"), other, Map.of("doctorId", doctorId, "startsAt", target.toString()))
+                        .andReturn().getResponse().getStatus();
+            });
+            race.countDown();
+            int acceptStatus = accept.get(15, TimeUnit.SECONDS);
+            int bookingStatus = book.get(15, TimeUnit.SECONDS);
+            org.junit.jupiter.api.Assertions.assertTrue(acceptStatus == 200 || acceptStatus == 409);
+            assertEquals(acceptStatus == 200 ? 409 : 201, bookingStatus);
+            mvc.perform(get(path).header("Authorization", "Bearer " + patient))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value(acceptStatus == 200 ? "ACCEPTED" : "PENDING"));
+            mvc.perform(get("/appointments").header("Authorization", "Bearer " + patient))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].startsAt").value((acceptStatus == 200 ? target : original).toString()));
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void approvingARequestAndAddingTimeOffAreSerialized() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("request-timeoff-patient@example.com");
+        String patient = login("request-timeoff-patient@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "request-timeoff-doctor@example.com", "password", "doctor-password-123",
+                "name", "Request Time Off Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("request-timeoff-doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctor);
+        var date = java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(2);
+        Instant original = date.atTime(9, 0).toInstant(java.time.ZoneOffset.UTC);
+        Instant target = original.plusSeconds(3600);
+        long appointment = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", original.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(patch("/appointments/" + appointment + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        String path = "/appointments/" + appointment + "/reschedule-requests";
+        long request = body(send(post(path), patient, Map.of("startsAt", target.toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        Map<String, Object> block = Map.of("date", date.toString(), "startMinute", 600, "endMinute", 630);
+        var executor = Executors.newFixedThreadPool(2);
+        var start = new CountDownLatch(1);
+        try {
+            var accept = executor.submit(() -> {
+                start.await();
+                return send(post(path + "/" + request + "/accept"), doctor, Map.of()).andReturn().getResponse().getStatus();
+            });
+            var timeOff = executor.submit(() -> {
+                start.await();
+                return confirmTimeOff(doctor, block, List.of()).andReturn().getResponse().getStatus();
+            });
+            start.countDown();
+            int acceptStatus = accept.get(15, TimeUnit.SECONDS);
+            int timeOffStatus = timeOff.get(15, TimeUnit.SECONDS);
+            org.junit.jupiter.api.Assertions.assertTrue(acceptStatus == 200 || acceptStatus == 409);
+            assertEquals(acceptStatus == 200 ? 409 : 201, timeOffStatus);
+            mvc.perform(get(path).header("Authorization", "Bearer " + patient))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value(acceptStatus == 200 ? "ACCEPTED" : "PENDING"));
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void creatingARequestAndCancellingTheAppointmentAreSerialized() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("request-cancel-race@example.com");
+        String patient = login("request-cancel-race@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "request-cancel-doctor@example.com", "password", "doctor-password-123",
+                "name", "Request Cancel Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("request-cancel-doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctor);
+        Instant original = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        long appointment = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", original.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(patch("/appointments/" + appointment + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        String path = "/appointments/" + appointment + "/reschedule-requests";
+        var executor = Executors.newFixedThreadPool(2);
+        var start = new CountDownLatch(1);
+        try {
+            var request = executor.submit(() -> {
+                start.await();
+                return send(post(path), patient, Map.of("startsAt", original.plusSeconds(1800).toString()))
+                        .andReturn().getResponse().getStatus();
+            });
+            var cancel = executor.submit(() -> {
+                start.await();
+                return send(patch("/appointments/" + appointment + "/status"), patient, Map.of("status", "CANCELLED"))
+                        .andReturn().getResponse().getStatus();
+            });
+            start.countDown();
+            int requestStatus = request.get(15, TimeUnit.SECONDS);
+            assertEquals(200, cancel.get(15, TimeUnit.SECONDS));
+            org.junit.jupiter.api.Assertions.assertTrue(requestStatus == 201 || requestStatus == 409);
+            JsonNode results = body(mvc.perform(get(path).header("Authorization", "Bearer " + patient)).andExpect(status().isOk()));
+            assertEquals(requestStatus == 201 ? 1 : 0, results.size());
+            if (requestStatus == 201) assertEquals("CLOSED", results.get(0).get("status").asText());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void acceptingRequestRollsBackWhenPatientNotificationFails() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("request-rollback-patient@example.com");
+        String patient = login("request-rollback-patient@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "request-rollback-doctor@example.com", "password", "doctor-password-123",
+                "name", "Request Rollback Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("request-rollback-doctor@example.com", "doctor-password-123");
+        long doctorUserId = users.findByEmail("request-rollback-doctor@example.com").orElseThrow().getId();
+        allowAllWeek(doctor);
+        Instant original = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        Instant target = original.plusSeconds(1800);
+        long appointment = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", original.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(patch("/appointments/" + appointment + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        String path = "/appointments/" + appointment + "/reschedule-requests";
+        long request = body(send(post(path), patient, Map.of("startsAt", target.toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        jdbc.execute("ALTER TABLE notifications ADD CONSTRAINT test_reject_approval CHECK " +
+                "(type <> 'RESCHEDULE_REQUEST_ACCEPTED' OR resource_id <> " + appointment + ")");
+        try {
+            var failure = assertThrows(DataAccessException.class,
+                    () -> appointmentService.acceptRescheduleRequest(appointment, request, doctorUserId));
+            SQLException databaseError = assertInstanceOf(SQLException.class, NestedExceptionUtils.getMostSpecificCause(failure));
+            org.junit.jupiter.api.Assertions.assertTrue(databaseError.getErrorCode() == 23513 || databaseError.getErrorCode() == 3819);
+        } finally {
+            jdbc.execute("ALTER TABLE notifications DROP CONSTRAINT test_reject_approval");
+        }
+        mvc.perform(get(path).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("PENDING"));
+        mvc.perform(get("/appointments").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].startsAt").value(original.toString()));
+        mvc.perform(get("/appointments/" + appointment + "/reschedule-history").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    private Map<String, Object> ack(long id, Instant startsAt, String status) {
+        return Map.of("id", id, "startsAt", startsAt.toString(), "status", status);
+    }
+
+    private void allowAllWeek(String doctor) throws Exception {
+        var windows = java.util.Arrays.stream(java.time.DayOfWeek.values())
+                .map(day -> Map.of("day", day.name(), "startMinute", 0, "endMinute", 1440)).toList();
+        send(put("/doctors/me/availability"), doctor, Map.of("windows", windows)).andExpect(status().isOk());
+    }
+
+    private ResultActions confirmTimeOff(String doctor, Map<String, Object> block, List<?> acknowledged) throws Exception {
+        return send(post("/doctors/me/time-off"), doctor, Map.of("block", block, "acknowledged", acknowledged));
+    }
+
+    private void register(String email) throws Exception {
+        send(post("/auth/register"), null, Map.of("email", email, "password", "patient-password-123"))
+                .andExpect(status().isCreated());
+    }
+
+    private String login(String email, String password) throws Exception {
+        return body(send(post("/auth/login"), null, Map.of("email", email, "password", password))
+                .andExpect(status().isOk())).get("accessToken").asText();
+    }
+
+    private ResultActions send(org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request,
+                               String token, Object content) throws Exception {
+        request.contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(content));
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        return mvc.perform(request);
+    }
+
+    private JsonNode body(ResultActions result) throws Exception {
+        return json.readTree(result.andReturn().getResponse().getContentAsString());
+    }
+}

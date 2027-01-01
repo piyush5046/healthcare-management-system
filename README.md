@@ -1,427 +1,265 @@
-# 🏥 Healthcare Management System (HCMS)
+# Healthcare Management System
 
-A comprehensive, production-ready healthcare management platform for hospitals, clinics, and healthcare providers.
+Early-stage healthcare demo with an Angular frontend and Spring Boot backend.
 
-## 📊 Project Overview
+**This project is not production-ready or HIPAA-compliant. Do not use real patient
+data.** Previous descriptions of completed features and production readiness were
+incorrect.
 
-**Version:** 1.0.0  
-**Status:** ✅ Production Ready  
-**Build Time:** 12 weeks  
-**Market Potential:** $50K-200K+ annually
+## Implemented
 
-A full-stack healthcare management solution with role-based access control, appointment scheduling, patient management, prescription handling, billing, and comprehensive reporting.
+- Patient account registration with BCrypt password hashing.
+- Login with a 15-minute bearer token.
+- Authenticated account details and a patient-owned profile.
+- Admin-created doctor accounts and a doctor directory.
+- Patient booking, rescheduling and cancellation, confirmed-visit rescheduling
+  requests, rescheduling history, doctor confirmation and completion, and
+  appointment-scoped demo notes and prescriptions.
+- Doctor-managed weekly UTC availability, date-specific time off, and a
+  patient-facing list of open 30-minute slots.
+- Time-off conflict review and in-app notices for affected patients.
+- Admin-managed demo invoices, in-app notifications and selected audit events.
+- Role-specific frontend for patients, doctors, and administrators.
 
----
+All self-registered accounts have the `PATIENT` role. Full medical records,
+real payment processing, refresh tokens, deployment manifests, and CI
+pipelines are not yet implemented. Authentication lacks production controls such
+as rate limiting, account recovery, email verification, and revocation.
 
-## ✨ Key Features (16 Total)
+## Backend setup
 
-### ✅ Core Features (8)
-1. **Multi-Role Authentication** - Patients, Doctors, Nurses, Admin
-2. **Patient Management** - Complete medical records, history, documents
-3. **Doctor Appointment Booking** - Scheduling and availability management
-4. **Prescription Management** - Digital prescriptions with refill tracking
-5. **Dashboard System** - Role-specific dashboards (Patient, Doctor, Admin)
-6. **Appointment Status Workflow** - 5-state workflow (Scheduled → Completed)
-7. **Medical Reports** - Lab reports, imaging, test results
-8. **Payment Processing** - Billing and payment integration
+The backend requires Java 17+, Maven, and MySQL. Create an empty local database
+named `healthcare_management`, and use a dedicated database account. Set these
+environment variables before starting:
 
-### ✅ Advanced Features (4)
-9. **Pharmacy Integration** - Medication inventory tracking
-10. **Staff Management** - Nurse scheduling, staff profiles
-11. **Notification System** - Email, SMS appointment reminders
-12. **Audit & Compliance** - HIPAA-compliant audit logging
-
-### ✅ Infrastructure (4)
-13. **Reporting & Analytics** - Patient statistics, appointment trends
-14. **Frontend CI/CD Pipeline** - Automated Angular builds
-15. **Backend CI/CD Pipeline** - Automated Spring Boot builds  
-16. **Production Deployment** - Docker, Kubernetes, automated deployment
-
----
-
-## 🏗️ Technology Stack
-
-### Frontend
-- **Angular 17+** - Standalone components
-- **TypeScript 5+** - Type-safe code
-- **Bootstrap 5** - Responsive UI
-- **RxJS** - Reactive programming
-- **HttpClient** - API communication
-
-### Backend
-- **Spring Boot 3.x** - REST API framework
-- **Spring Security** - Authentication & Authorization (JWT)
-- **Spring Data JPA** - Database access layer
-- **Hibernate ORM** - Object-relational mapping
-- **Maven** - Build management
-
-### Database
-- **MySQL 8.0** - Relational database
-- **HikariCP** - Connection pooling
-- **Flyway/Liquibase** - Database migrations
-
-### Infrastructure
-- **Docker** - Containerization
-- **Docker Compose** - Local orchestration
-- **Kubernetes** - Production orchestration
-- **GitHub Actions** - CI/CD pipelines
-
-### Additional Services
-- **JWT Tokens** - Secure authentication
-- **Razorpay/Stripe** - Payment processing
-- **SendGrid/SMTP** - Email notifications
-- **Twilio** - SMS notifications (optional)
-
----
-
-## 📁 Project Structure
-
-```
-healthcare-management-system/
-├── backend/
-│   └── healthcare-management-backend/
-│       ├── src/
-│       │   ├── main/
-│       │   │   ├── java/com/healthcare/
-│       │   │   │   ├── config/
-│       │   │   │   ├── controller/
-│       │   │   │   ├── dto/
-│       │   │   │   ├── entity/
-│       │   │   │   ├── repository/
-│       │   │   │   ├── service/
-│       │   │   │   └── util/
-│       │   │   └── resources/
-│       │   │       └── application.yml
-│       │   └── test/
-│       └── pom.xml
-├── frontend/
-│   ├── src/
-│   │   ├── app/
-│   │   │   ├── components/
-│   │   │   ├── services/
-│   │   │   ├── guards/
-│   │   │   ├── interceptors/
-│   │   │   └── models/
-│   │   ├── assets/
-│   │   └── environments/
-│   └── angular.json
-├── k8s/
-│   ├── namespace.yaml
-│   ├── configmap.yaml
-│   ├── secret.yaml
-│   ├── mysql-deployment.yaml
-│   ├── backend-deployment.yaml
-│   ├── frontend-deployment.yaml
-│   └── services.yaml
-├── docker/
-│   ├── Dockerfile.backend
-│   ├── Dockerfile.frontend
-│   └── docker-compose.yml
-├── docs/
-│   ├── API.md
-│   ├── DATABASE_SCHEMA.md
-│   ├── DEPLOYMENT.md
-│   └── CONTRIBUTING.md
-└── README.md
-```
-
----
-
-## 🚀 Quick Start (5 Minutes)
-
-### Prerequisites
-- Node.js 18+
-- Java 17 JDK
-- Maven 3.6+
-- MySQL 8.0+
-- Docker & Docker Compose (optional)
-
-### Installation
-
-#### 1. Clone Repository
 ```bash
-git clone https://github.com/yourusername/healthcare-management-system.git
-cd healthcare-management-system
-```
-
-#### 2. Database Setup
-```bash
-mysql -u root -p
-CREATE DATABASE healthcare_management;
-EXIT;
-```
-
-#### 3. Backend Setup
-```bash
+export DB_USERNAME='your-local-database-user'
+export DB_PASSWORD='your-local-database-password'
+export JWT_SECRET="$(openssl rand -base64 32)"
 cd backend/healthcare-management-backend
-mvn clean install
 mvn spring-boot:run
 ```
-✅ Backend running at `http://localhost:8080/api`
 
-#### 4. Frontend Setup
-Open new terminal:
+Keep the JWT secret stable across restarts if existing tokens need to remain valid.
+The default database URL can be overridden using `DB_URL`. Hibernate currently
+uses `ddl-auto: update` for development. On startup, older MySQL demo databases
+using an enum notification type are upgraded to `VARCHAR(32)` to support new
+notification types; the database account needs `ALTER` permission. The
+rescheduling history and request features also create new tables and require
+`CREATE` permission on an existing database. Back up
+existing data first. Unrecognized legacy column definitions stop startup and
+require manual migration. There is no general migration framework or production
+configuration.
+
+For the demo administrator, set the following **before starting** the backend:
+
+```bash
+export APP_DEMO_ADMIN_ENABLED=true
+export APP_DEMO_ADMIN_EMAIL='admin@example.com'
+export APP_DEMO_ADMIN_PASSWORD='choose-a-unique-long-demo-password'
+```
+
+The account is created only if the email does not exist. Rebooting does not
+change its existing password; an existing non-admin account causes startup to
+fail. Disable bootstrap after creation. Never use these settings with real data.
+
+## Frontend setup
+
+The Angular 22 frontend requires Node.js `^22.22.3`, `^24.15.0`, or `>=26.0.0`
+and npm. It was tested with Node 26 and npm 11. Start the backend first, then
+in a separate terminal run:
+
 ```bash
 cd frontend
-npm install
-ng serve
+npm ci
+npm start
 ```
-✅ Frontend running at `http://localhost:4200`
 
-### Test Login Credentials
-- **Patient**: patient@example.com / password123
-- **Doctor**: doctor@example.com / password123
-- **Admin**: admin@example.com / password123
+Open `http://localhost:4200`. The development server proxies `/api/**` to the
+backend at `http://localhost:8080`; use `localhost` as the frontend host for
+the backend's configured allowed origin. Register a patient, or sign in with
+the demo administrator to create a doctor account. Doctor accounts can then
+sign in separately. Use synthetic data only.
 
----
+Doctors must set and save weekly availability before patients can book.
+Schedules use UTC, can have multiple non-overlapping ranges per day, and repeat
+every week. A range may end at 24:00 UTC; overnight hours require separate
+ranges on the two days. Doctors can also block a full date or selected hours
+without changing the weekly schedule. Overlapping time-off blocks combine;
+all blocks affecting a slot must be removed to reopen it. Adding time off or
+removing hours does not cancel existing appointments. Before confirming time
+off, doctors review upcoming scheduled and confirmed appointments in the
+requested interval. Confirming sends each affected patient an in-app notice;
+it does not cancel or reschedule the appointment. If conflicts change during
+review, the doctor must review again. Weekly schedule edits do not send these
+notices. Patients can reschedule their own scheduled (not confirmed) visits to
+another available future slot with the same doctor. The appointment is moved
+only when the new slot is secured, and the doctor receives an in-app notice.
+For a confirmed visit, the patient can instead request an available future slot.
+Only one request can be pending per appointment, and the patient can withdraw it
+before submitting another. The proposed slot is **not reserved**. The assigned
+doctor can accept or decline; acceptance checks availability again and moves
+the confirmed appointment atomically. If the slot is no longer available or
+has passed, acceptance fails and the request remains pending until it is
+declined or withdrawn. The visit remains unchanged until acceptance, and
+existing notes and prescriptions remain attached. Cancelling or completing the
+appointment automatically closes a pending request. Both participants receive
+in-app updates for the other participant's request actions.
+The appointment's patient and doctor can view recorded rescheduling history,
+including the old and new times, actor, and change time. History begins when
+this feature is enabled; earlier reschedules cannot be reconstructed. It does
+not include status changes or failed requests and is not a compliance audit.
+The booking and rescheduling forms show open slots in UTC; appointments elsewhere are shown in
+the browser's local timezone. There are no automatic timezone or daylight-saving
+adjustments.
 
-## 📊 Database Schema
+The access token is stored in memory only: refreshing the page signs you out.
+It expires after 15 minutes, and there is no refresh-token flow. Demo billing
+does not process or verify payments.
 
-### Core Entities
+Run frontend checks from `frontend`:
 
-**Users**
-- id, email, password, firstName, lastName, role, phone, dateOfBirth, createdAt, updatedAt
-
-**Patients**
-- id, userId, medicalHistoryId, dateOfBirth, bloodType, allergies, emergencyContact, createdAt
-
-**Doctors**
-- id, userId, licenseNumber, specialization, qualification, experience, availableHours, createdAt
-
-**Appointments**
-- id, patientId, doctorId, appointmentDate, status, notes, attachments, createdAt, updatedAt
-
-**Prescriptions**
-- id, appointmentId, doctorId, patientId, medicationName, dosage, duration, refillCount, createdAt
-
-**MedicalRecords**
-- id, patientId, recordDate, recordType, description, attachment, createdAt
-
-**Payments**
-- id, patientId, appointmentId, amount, status, paymentMethod, transactionId, createdAt
-
-**AuditLogs**
-- id, userId, action, entity, entityId, changes, timestamp
-
----
-
-## 📚 API Endpoints (50+)
-
-### Authentication (8)
-- `POST /auth/register` - User registration
-- `POST /auth/login` - User login
-- `POST /auth/refresh-token` - Refresh JWT token
-- `POST /auth/logout` - User logout
-- `POST /auth/forgot-password` - Password reset request
-- `POST /auth/reset-password` - Reset password with token
-- `GET /auth/verify-email` - Email verification
-- `POST /auth/resend-verification` - Resend verification email
-
-### Patient Management (8)
-- `GET /patients` - Get all patients
-- `GET /patients/{id}` - Get patient by ID
-- `POST /patients` - Create new patient
-- `PUT /patients/{id}` - Update patient
-- `DELETE /patients/{id}` - Delete patient
-- `GET /patients/{id}/medical-records` - Get patient medical records
-- `GET /patients/{id}/appointments` - Get patient appointments
-- `GET /patients/{id}/prescriptions` - Get patient prescriptions
-
-### Doctor Management (8)
-- `GET /doctors` - Get all doctors
-- `GET /doctors/{id}` - Get doctor by ID
-- `POST /doctors` - Add new doctor
-- `PUT /doctors/{id}` - Update doctor
-- `DELETE /doctors/{id}` - Delete doctor
-- `GET /doctors/{id}/appointments` - Get doctor appointments
-- `GET /doctors/{id}/availability` - Get doctor availability
-- `PUT /doctors/{id}/availability` - Update doctor availability
-
-### Appointment Management (10)
-- `GET /appointments` - Get all appointments
-- `GET /appointments/{id}` - Get appointment by ID
-- `POST /appointments` - Create appointment
-- `PUT /appointments/{id}` - Update appointment
-- `PUT /appointments/{id}/status` - Update appointment status
-- `DELETE /appointments/{id}` - Cancel appointment
-- `GET /appointments/doctor/{doctorId}` - Get doctor appointments
-- `GET /appointments/patient/{patientId}` - Get patient appointments
-- `GET /appointments/available-slots` - Get available slots
-- `POST /appointments/{id}/reschedule` - Reschedule appointment
-
-### Prescription Management (6)
-- `GET /prescriptions` - Get all prescriptions
-- `GET /prescriptions/{id}` - Get prescription by ID
-- `POST /prescriptions` - Create prescription
-- `PUT /prescriptions/{id}` - Update prescription
-- `DELETE /prescriptions/{id}` - Delete prescription
-- `POST /prescriptions/{id}/refill` - Request refill
-
-### Medical Records (6)
-- `GET /medical-records` - Get all records
-- `GET /medical-records/{id}` - Get record by ID
-- `POST /medical-records` - Create medical record
-- `PUT /medical-records/{id}` - Update medical record
-- `DELETE /medical-records/{id}` - Delete medical record
-- `GET /medical-records/patient/{patientId}` - Get patient records
-
-### Payment Management (4)
-- `GET /payments` - Get all payments
-- `POST /payments` - Create payment
-- `GET /payments/{id}` - Get payment by ID
-- `PUT /payments/{id}/status` - Update payment status
-
-### Reporting & Analytics (4)
-- `GET /reports/patients` - Patient statistics
-- `GET /reports/appointments` - Appointment trends
-- `GET /reports/revenue` - Revenue reports
-- `GET /reports/performance` - Doctor performance metrics
-
----
-
-## 🔐 Security Features
-
-✅ **JWT Authentication** - Secure token-based authentication  
-✅ **Role-Based Access Control** - Patient, Doctor, Admin roles  
-✅ **Password Encryption** - BCrypt hashing  
-✅ **HTTPS/TLS** - Secure communication  
-✅ **CORS Protection** - Cross-origin request filtering  
-✅ **SQL Injection Prevention** - Parameterized queries  
-✅ **Input Validation** - Request validation  
-✅ **Audit Logging** - HIPAA-compliant logging  
-✅ **Encryption at Rest** - Sensitive data encryption  
-✅ **2FA Support** - Two-factor authentication ready
-
----
-
-## 🐳 Docker Deployment
-
-### Build Docker Images
 ```bash
-docker build -f docker/Dockerfile.backend -t healthcare-backend:1.0 .
-docker build -f docker/Dockerfile.frontend -t healthcare-frontend:1.0 .
+npm test -- --watch=false
+npm run build
 ```
 
-### Run with Docker Compose
+API endpoints (base URL `http://localhost:8080/api`):
+
+- `POST /auth/register`: JSON `{"email":"patient@example.com","password":"a-long-password"}`.
+  Returns the created account. Passwords must be at least 12 characters and at
+  most 72 UTF-8 bytes.
+- `POST /auth/login`: same JSON; returns `accessToken`, `tokenType`, and
+  `expiresIn` in seconds.
+- `GET /auth/me`: send `Authorization: Bearer <accessToken>`.
+- `GET /patients/me`, `PUT /patients/me`: the authenticated patient's own
+  profile. The `PUT` body is `{"name":"Demo Patient","phone":"555-0101"}`;
+  `GET` returns 404 until a profile is saved.
+- `POST /doctors`: admin only, creates a doctor account and profile; body
+  `{"email":"doctor@example.com","password":"a-long-password","name":"Demo Doctor","specialization":"General"}`.
+- `GET /doctors`: authenticated doctor directory.
+- `GET /doctors/me/availability`: the signed-in doctor's recurring schedule.
+- `PUT /doctors/me/availability`: doctor only; replaces the entire weekly
+  schedule. Example:
+  `{"windows":[{"day":"MONDAY","startMinute":540,"endMinute":1020}]}`.
+  Minutes are measured from midnight UTC, use 30-minute boundaries, and end
+  minutes may be 1440. Ranges on the same day must not overlap. An empty
+  `windows` array closes the schedule. Previously booked visits are retained.
+- `GET /doctors/me/time-off`: list the signed-in doctor's date-specific blocks.
+- `POST /doctors/me/time-off/preview`: doctor only; review upcoming scheduled
+  and confirmed appointments for a UTC block, for example
+  `{"date":"2030-01-07","startMinute":540,"endMinute":600}`. Returns
+  appointment IDs, patient IDs, start times and statuses. Boundaries are in
+  30-minute increments, and `0` to `1440` covers the whole day.
+- `POST /doctors/me/time-off`: doctor only; confirm the block with the exact
+  IDs, start times and statuses returned by preview, for example
+  `{"block":{"date":"2030-01-07","startMinute":540,"endMinute":600},"acknowledged":[{"id":1,"startsAt":"2030-01-07T09:00:00Z","status":"CONFIRMED"}]}`.
+  Use an empty `acknowledged` array when there are no conflicts. A `409` means
+  the affected appointment set, times or statuses changed; preview again before
+  retrying. Confirmation adds the block and sends in-app appointment notices
+  atomically. Blocks may overlap and do not cancel existing appointments.
+- `DELETE /doctors/me/time-off/{id}`: doctor only; remove an owned block.
+  Slots reopen only if weekly availability permits them, no other block
+  overlaps, and no active appointment already occupies them.
+- `GET /doctors/{id}/slots?date=2030-01-07`: authenticated users can list
+  future, unbooked slots on the UTC date. The result is a JSON array of UTC
+  timestamps. The list is advisory: another booking or schedule change may
+  make a slot unavailable before it is submitted.
+- `POST /appointments`: patient only, body
+  `{"doctorId":1,"startsAt":"2030-01-01T10:00:00Z"}`. Use a future UTC
+  time at a 30-minute boundary within the doctor's saved availability and
+  outside time-off blocks. A doctor can have only one non-cancelled appointment
+  per slot. Existing doctors start
+  with no availability and must set their schedules before new bookings.
+- `GET /appointments`: patients see their own, doctors see theirs, and admins
+  see all.
+- `PATCH /appointments/{id}/reschedule`: patient only, for an owned `SCHEDULED`
+  appointment; body `{"startsAt":"2030-01-01T10:00:00Z"}`. The new slot must
+  satisfy the same availability and future-time requirements as booking. A
+  successful move retains the appointment ID, patient, doctor and status,
+  releases the old slot, records the change, and notifies the doctor in-app.
+  These actions are atomic. A rejected request leaves the original appointment
+  unchanged and creates no history entry.
+- `GET /appointments/{id}/reschedule-history`: the appointment's patient and
+  assigned doctor only. Returns recorded changes newest first with `actorId`,
+  `actorRole`, `previousStartsAt`, `newStartsAt` and `changedAt`. Only
+  successful reschedules made after this feature was enabled are recorded,
+  including doctor-approved requests. The actor is the user who made the move.
+- `GET /appointments/{id}/reschedule-requests`: the appointment's patient and
+  assigned doctor only. Returns requests newest first, including their proposed
+  time, status, and request and resolution timestamps.
+- `POST /appointments/{id}/reschedule-requests`: patient only, for an owned
+  `CONFIRMED` appointment; body `{"startsAt":"2030-01-01T10:00:00Z"}`.
+  The slot must be currently available and future, but is not reserved.
+  Only one request may be pending. Returns `201` and notifies the doctor.
+- `POST /appointments/{id}/reschedule-requests/{requestId}/accept`: assigned
+  doctor only. Rechecks the slot under the booking lock; on success atomically
+  moves the still-confirmed visit, records rescheduling history, accepts the
+  request and notifies the patient. An unavailable or expired slot returns
+  `409` and leaves the request pending and appointment unchanged.
+- `POST /appointments/{id}/reschedule-requests/{requestId}/decline`: assigned
+  doctor only; declines a pending request and notifies the patient.
+- `POST /appointments/{id}/reschedule-requests/{requestId}/withdraw`: owning
+  patient only; withdraws a pending request and notifies the doctor. Both
+  decline and withdrawal leave the appointment unchanged. Pending requests are
+  automatically marked `CLOSED` when the appointment is cancelled or completed.
+- `PATCH /appointments/{id}/status`: body `{"status":"CONFIRMED"}`. A doctor
+  can confirm a scheduled appointment or complete a confirmed appointment;
+  either participant can cancel a scheduled or confirmed appointment.
+- `POST /appointments/{id}/prescriptions`: the assigned doctor can add a
+  synthetic prescription after confirmation; body
+  `{"medication":"Demo medication","dosage":"Demo dosage","instructions":"Synthetic example"}`.
+- `GET /appointments/{id}/prescriptions`: available to the appointment's
+  patient and assigned doctor only.
+- `POST /appointments/{id}/notes`: assigned doctor only after confirmation;
+  body `{"content":"Synthetic example"}`.
+- `GET /appointments/{id}/notes`: available to the appointment's patient and
+  assigned doctor only.
+- `POST /invoices`: admin only, for a completed appointment, with body
+  `{"appointmentId":1,"amount":125.50,"currency":"USD"}`. Only one invoice
+  is permitted per appointment.
+- `GET /invoices`: patients see their invoices; admins see all.
+- `PATCH /invoices/{id}/mark-paid`: admin only. This records a **manual demo
+  status** and does not charge a card or verify payment.
+- `GET /notifications`: returns the latest 100 in-app notifications for the
+  current user. `PATCH /notifications/{id}/read` marks an owned notification
+  as read. Appointment-related notifications use the appointment ID as
+  `resourceId`; invoice notifications use the invoice ID. There is no email or
+  SMS delivery. A time-off conflict notice identifies the affected appointment
+  and indicates that it was not automatically cancelled. Rescheduling and
+  request notices link to the appointment's details.
+- `GET /audit-events`: admin only; returns the latest 100 recorded events.
+  The demo records successful registration and login, patient profile updates,
+  doctor creation, appointment changes, note and prescription creation and
+  reads, availability and time-off changes, and invoice creation/payment status changes. Events contain IDs,
+  actions and timestamps, not note text or credentials. Failed attempts and
+  other reads are not recorded; the logs are neither tamper-proof nor a
+  compliance solution.
+
+Run backend tests with `mvn test` from the backend directory. They use an
+in-memory H2 database by default.
+
+To run the same suite against MySQL, first create a **disposable, empty local
+database** and a dedicated `healthcare_test` user with privileges limited to
+that database. The suite **drops and recreates application tables**; never
+point it at a database containing data you need. Application tables must not
+exist when the suite starts; they are removed after each test class.
+
 ```bash
-docker-compose -f docker/docker-compose.yml up -d
+export HEALTHCARE_MYSQL_TEST_URL='jdbc:mysql://127.0.0.1:3306/healthcare_test_demo?sslMode=REQUIRED'
+export HEALTHCARE_MYSQL_TEST_USERNAME='healthcare_test'
+export HEALTHCARE_MYSQL_TEST_PASSWORD='<test-user-password>'
+mvn test
 ```
 
-### Access Application
-- Frontend: `http://localhost:80`
-- Backend API: `http://localhost:8080/api`
-- Database: `mysql://localhost:3306/healthcare_management`
+The test URL must use `127.0.0.1`, an explicit port, and a database name
+matching `healthcare_test_` followed by lowercase letters or digits. Adjust
+the TLS settings only for your local test server. Unset the three
+`HEALTHCARE_MYSQL_TEST_*` variables to return to H2.
 
----
+## Planned work
 
-## ☸️ Kubernetes Deployment
-
-### Create Namespace
-```bash
-kubectl apply -f k8s/namespace.yaml
-kubectl apply -f k8s/configmap.yaml
-kubectl apply -f k8s/secret.yaml
-```
-
-### Deploy Services
-```bash
-kubectl apply -f k8s/mysql-deployment.yaml
-kubectl apply -f k8s/backend-deployment.yaml
-kubectl apply -f k8s/frontend-deployment.yaml
-kubectl apply -f k8s/services.yaml
-```
-
-### Verify Deployment
-```bash
-kubectl get pods -n healthcare
-kubectl get svc -n healthcare
-```
-
----
-
-## 📈 Development Timeline
-
-| Phase | Duration | Tasks |
-|-------|----------|-------|
-| Phase 1 | Week 1-2 | Project setup, database design, authentication |
-| Phase 2 | Week 3-6 | CRUD operations, dashboards, core features |
-| Phase 3 | Week 7-8 | Payments, notifications, advanced features |
-| Phase 4 | Week 9-10 | Testing, bug fixes, optimization |
-| Phase 5 | Week 11-12 | Documentation, deployment, production release |
-
----
-
-## 📚 Documentation
-
-- **[QUICKSTART.md](./docs/QUICKSTART.md)** - 5-minute setup guide
-- **[ARCHITECTURE.md](./docs/ARCHITECTURE.md)** - System design & patterns
-- **[API.md](./docs/API.md)** - Complete API documentation
-- **[DATABASE_SCHEMA.md](./docs/DATABASE_SCHEMA.md)** - Database design
-- **[DEPLOYMENT.md](./docs/DEPLOYMENT.md)** - Deployment procedures
-- **[CONTRIBUTING.md](./docs/CONTRIBUTING.md)** - Contribution guidelines
-- **[CHANGELOG.md](./docs/CHANGELOG.md)** - Version history
-
----
-
-## 📊 Key Metrics
-
-- **API Endpoints**: 50+
-- **Database Entities**: 8-10
-- **Frontend Components**: 30+
-- **Lines of Code**: 15,000+
-- **Test Coverage**: 80%+
-- **Performance**: <200ms response time
-
----
-
-## 💰 Revenue Model
-
-- **SaaS Subscription**: $500-2000/month per hospital
-- **Per-Patient Fee**: $50-200 annually
-- **Premium Features**: $200-500/month
-- **Setup Fee**: $1000-5000 (one-time)
-
-**Estimated Annual Revenue** (Single Hospital): $6K-24K+
-
----
-
-## 🤝 Contributing
-
-Please see [CONTRIBUTING.md](./docs/CONTRIBUTING.md) for guidelines.
-
-### Development Process
-1. Create feature branch: `git checkout -b feature/feature-name`
-2. Commit changes: `git commit -m "feat: add feature"`
-3. Push to branch: `git push origin feature/feature-name`
-4. Open Pull Request
-
----
-
-## 📄 License
-
-This project is proprietary software. Unauthorized copying is prohibited.
-
----
-
-## 📞 Support
-
-For issues and questions:
-- 📧 Email: support@healthcare-system.com
-- 🐛 GitHub Issues: [Issue Tracker](#)
-- 📖 Documentation: [Docs](#)
-
----
-
-## 🎯 Roadmap
-
-- [ ] Phase 1: Core features (Current)
-- [ ] Phase 2: Mobile app (Q2 2025)
-- [ ] Phase 3: AI-based diagnosis support (Q3 2025)
-- [ ] Phase 4: Telemedicine integration (Q4 2025)
-- [ ] Phase 5: Insurance integration (2026)
-
----
-
-**Made with ❤️ for Healthcare Innovation**
-
-*Last Updated: January 1, 2025*
+Full medical records, real payments, email/SMS delivery, comprehensive audit
+controls, migrations, deployment and operational controls remain
+unimplemented. Documents in `docs/` contain earlier proposals, not a description
+of current functionality.

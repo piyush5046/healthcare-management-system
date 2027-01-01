@@ -1,0 +1,74 @@
+import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { provideRouter, Router } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
+import { AuthService } from './auth.service';
+import { authInterceptor } from './auth.interceptor';
+
+describe('demo authentication', () => {
+  let auth: AuthService;
+  let http: HttpTestingController;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [provideRouter([]), provideHttpClient(withInterceptors([authInterceptor])), provideHttpClientTesting()],
+    });
+    auth = TestBed.inject(AuthService);
+    http = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => http.verify());
+
+  async function signIn(): Promise<void> {
+    const pending = auth.login({ email: 'demo@example.test', password: 'synthetic-password' });
+    http.expectOne('/api/auth/login').flush({ accessToken: 'demo-token', tokenType: 'Bearer', expiresIn: 900 });
+    await Promise.resolve();
+    const me = http.expectOne('/api/auth/me');
+    expect(me.request.headers.get('Authorization')).toBe('Bearer demo-token');
+    expect(auth.token()).toBeNull();
+    me.flush({ id: 1, email: 'demo@example.test', role: 'PATIENT' });
+    await pending;
+  }
+
+  it('only establishes a session after fetching the account and clears it on logout', async () => {
+    await signIn();
+    expect(auth.account()?.role).toBe('PATIENT');
+    expect(auth.token()).toBe('demo-token');
+    auth.logout();
+    expect(auth.account()).toBeNull();
+    expect(auth.token()).toBeNull();
+  });
+
+  it('attaches credentials only to local API calls and clears expired sessions', async () => {
+    await signIn();
+    const client = TestBed.inject(HttpClient);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const external = firstValueFrom(client.get('https://example.test/other'));
+    const externalRequest = http.expectOne('https://example.test/other');
+    expect(externalRequest.request.headers.has('Authorization')).toBe(false);
+    externalRequest.flush({});
+    await external;
+
+    const pending = firstValueFrom(client.get('/api/appointments'));
+    const failure = expect(pending).rejects.toMatchObject({ status: 401 });
+    const request = http.expectOne('/api/appointments');
+    expect(request.request.headers.get('Authorization')).toBe('Bearer demo-token');
+    request.flush({}, { status: 401, statusText: 'Unauthorized' });
+    await failure;
+    expect(auth.account()).toBeNull();
+    expect(auth.token()).toBeNull();
+    expect(navigate).toHaveBeenCalledWith(['/login'], { queryParams: { expired: '1' } });
+  });
+
+  it('does not retain a token when account lookup fails', async () => {
+    const pending = auth.login({ email: 'demo@example.test', password: 'synthetic-password' });
+    const failure = expect(pending).rejects.toMatchObject({ status: 401 });
+    http.expectOne('/api/auth/login').flush({ accessToken: 'bad-token', tokenType: 'Bearer', expiresIn: 900 });
+    await Promise.resolve();
+    http.expectOne('/api/auth/me').flush({}, { status: 401, statusText: 'Unauthorized' });
+    await failure;
+    expect(auth.token()).toBeNull();
+    expect(auth.account()).toBeNull();
+  });
+});

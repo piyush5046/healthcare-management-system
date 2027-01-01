@@ -1,0 +1,53 @@
+import { CommonModule } from '@angular/common';
+import { Component, inject, OnInit, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
+import { ApiService, errorMessage } from '../core/api.service';
+import { Notification } from '../core/models';
+
+@Component({
+  imports: [CommonModule, RouterLink],
+  template: `
+    <div class="page-heading"><div><div class="eyebrow">STAY IN THE LOOP</div><h1>Notifications</h1><p>Updates from your demo workspace.</p></div><button class="button secondary" type="button" (click)="load()" [disabled]="loading()">Refresh</button></div>
+    @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
+    <section class="card"><div class="card-header"><div><div class="eyebrow">YOUR UPDATES</div><h2>Recent activity</h2></div><span class="count-pill">Latest 100</span></div>
+      @if (loading()) { <div class="loading">Loading notifications…</div> } @else if (notifications().length === 0) { <div class="empty"><span class="empty-icon">◇</span><strong>All caught up</strong><p>New notifications will appear here.</p></div> }
+      @for (notification of notifications(); track notification.id) { <div class="list-row"><div class="list-avatar">{{ notification.readAt ? '◇' : '●' }}</div><div class="row-main"><strong>{{ label(notification.type) }}</strong><small>{{ resourceLabel(notification.type) }} #{{ notification.resourceId }} · {{ notification.createdAt | date:'medium' }}</small>@if (notification.type === 'APPOINTMENT_RESCHEDULED' || notification.type.startsWith('RESCHEDULE_REQUEST')) { <a [routerLink]="['/appointments']" [queryParams]="{ appointmentId: notification.resourceId }">{{ notification.type === 'APPOINTMENT_RESCHEDULED' ? 'View rescheduling history' : 'View rescheduling request' }}</a> }</div>@if (!notification.readAt) { <button class="button subtle" type="button" [disabled]="busy()" (click)="markRead(notification)">Mark read</button> } @else { <span class="muted">Read</span> }</div> }
+    </section>
+  `,
+})
+export class NotificationsPage implements OnInit {
+  private readonly api = inject(ApiService);
+  protected readonly notifications = signal<Notification[]>([]);
+  protected readonly loading = signal(true);
+  protected readonly busy = signal(false);
+  protected readonly error = signal('');
+
+  ngOnInit(): void { void this.load(); }
+  protected label(value: string): string {
+    return value === 'APPOINTMENT_TIME_OFF_CONFLICT' ? 'Doctor time off was reported for an appointment; it was not automatically cancelled' :
+      value === 'APPOINTMENT_RESCHEDULED' ? 'A patient rescheduled an appointment' :
+      value === 'RESCHEDULE_REQUESTED' ? 'A patient requested a new appointment time' :
+      value === 'RESCHEDULE_REQUEST_ACCEPTED' ? 'Your doctor accepted your rescheduling request' :
+      value === 'RESCHEDULE_REQUEST_DECLINED' ? 'Your doctor declined your rescheduling request' :
+      value === 'RESCHEDULE_REQUEST_WITHDRAWN' ? 'A patient withdrew a rescheduling request' :
+      value.toLowerCase().replaceAll('_', ' ');
+  }
+  protected resourceLabel(value: string): string { return value.startsWith('INVOICE_') ? 'Invoice' : 'Appointment'; }
+  protected async load(): Promise<void> {
+    this.loading.set(true);
+    this.error.set('');
+    try { this.notifications.set(await firstValueFrom(this.api.get<Notification[]>('/notifications'))); }
+    catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.loading.set(false); }
+  }
+  protected async markRead(notification: Notification): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      const updated = await firstValueFrom(this.api.patch<Notification>(`/notifications/${notification.id}/read`));
+      this.notifications.update(items => items.map(item => item.id === updated.id ? updated : item));
+    } catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
+  }
+}

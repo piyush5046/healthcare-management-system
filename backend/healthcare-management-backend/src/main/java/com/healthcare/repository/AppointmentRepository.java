@@ -1,0 +1,42 @@
+package com.healthcare.repository;
+
+import com.healthcare.entity.Appointment;
+import jakarta.persistence.LockModeType;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+public interface AppointmentRepository extends JpaRepository<Appointment, Long> {
+    boolean existsByDoctorIdAndStartsAtAndStatusNot(Long doctorId, Instant startsAt, Appointment.Status status);
+    List<Appointment> findByPatientId(Long patientId);
+    List<Appointment> findByDoctorUserId(Long userId);
+    List<Appointment> findByDoctorIdAndStartsAtGreaterThanEqualAndStartsAtLessThanAndStatusNot(
+            Long doctorId, Instant start, Instant end, Appointment.Status status);
+
+    @Query("select a.doctor.id from Appointment a where a.id = :id and a.patient.id = :patientId")
+    Optional<Long> findDoctorIdForPatient(@Param("id") Long id, @Param("patientId") Long patientId);
+
+    @Query("select a.doctor.id from Appointment a where a.id = :id and a.doctor.user.id = :userId")
+    Optional<Long> findDoctorIdForDoctor(@Param("id") Long id, @Param("userId") Long userId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from Appointment a where a.id = :id")
+    Optional<Appointment> findByIdForUpdate(@Param("id") Long id);
+
+    @Query("select a from Appointment a where a.doctor.id = :doctorId and a.startsAt >= :start " +
+            "and a.startsAt < :end and a.startsAt > :now and a.status in :statuses order by a.id")
+    List<Appointment> findConflicts(@Param("doctorId") Long doctorId, @Param("start") Instant start,
+                                    @Param("end") Instant end, @Param("now") Instant now,
+                                    @Param("statuses") List<Appointment.Status> statuses);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from Appointment a where a.doctor.id = :doctorId and a.startsAt >= :start " +
+            "and a.startsAt < :end and a.startsAt > :now and a.status in :statuses order by a.id")
+    List<Appointment> findConflictsForUpdate(@Param("doctorId") Long doctorId, @Param("start") Instant start,
+                                             @Param("end") Instant end, @Param("now") Instant now,
+                                             @Param("statuses") List<Appointment.Status> statuses);
+}
