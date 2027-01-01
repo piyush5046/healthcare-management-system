@@ -7,7 +7,7 @@ import { firstValueFrom, forkJoin, of } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { dateInTimezone, formatLocalSlot, localDate, localSlots, localTimeZone } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
-import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorReview, LabOrder, Note, PatientMedicalHistory, Prescription, RescheduleHistory, RescheduleRequest, VisitSummary } from '../core/models';
+import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorReview, FollowUpTask, FollowUpTaskStatus, LabOrder, Note, PatientMedicalHistory, Prescription, RescheduleHistory, RescheduleRequest, VisitSummary } from '../core/models';
 
 @Component({
   imports: [CommonModule, FormsModule],
@@ -187,6 +187,34 @@ import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorRevi
             </form>
           }
         </div>
+        <div class="detail-section"><h3>Follow-up tasks</h3>
+          <p class="form-help">Synthetic tasks only. Your doctor can track follow-up progress without automated medical advice.</p>
+          @if (followUpTasks().length === 0) { <p class="muted">No follow-up tasks have been added.</p> }
+          @for (task of followUpTasks(); track task.id) {
+            <div class="detail-item">
+              <strong>{{ task.title }}</strong>
+              <p>{{ taskStatusLabel(task.status) }} · Due {{ task.dueDate | date:'longDate':'UTC' }}</p>
+              @if (task.description) { <p class="preserve-lines">{{ task.description }}</p> }
+              @if (auth.account()?.role === 'PATIENT' && task.status !== 'COMPLETED') {
+                <button class="button secondary" type="button" (click)="changeFollowUpTaskStatus(appointment, task, 'COMPLETED')" [disabled]="busy()">Mark complete</button>
+              }
+              @if (auth.account()?.role === 'PATIENT' && task.status !== 'NEEDS_HELP') {
+                <button class="button subtle" type="button" (click)="changeFollowUpTaskStatus(appointment, task, 'NEEDS_HELP')" [disabled]="busy()">Request help</button>
+              }
+              @if (auth.account()?.role === 'DOCTOR' && task.status !== 'OPEN') {
+                <button class="button subtle" type="button" (click)="changeFollowUpTaskStatus(appointment, task, 'OPEN')" [disabled]="busy()">Reopen task</button>
+              }
+            </div>
+          }
+          @if (auth.account()?.role === 'DOCTOR' && appointment.status === 'COMPLETED') {
+            <form #followUpTaskForm="ngForm" (ngSubmit)="createFollowUpTask(appointment)" class="form-stack">
+              <label>Task<input name="followUpTaskTitle" required maxlength="200" [(ngModel)]="followUpTaskDraft.title" placeholder="Synthetic follow-up task"></label>
+              <label>Details (optional)<textarea name="followUpTaskDescription" maxlength="2000" rows="2" [(ngModel)]="followUpTaskDraft.description"></textarea></label>
+              <label>Due date<input name="followUpTaskDueDate" type="date" required [(ngModel)]="followUpTaskDraft.dueDate"></label>
+              <button class="button secondary" type="submit" [disabled]="followUpTaskForm.invalid || busy()">Add follow-up task</button>
+            </form>
+          }
+        </div>
         @if (appointment.status === 'COMPLETED') {
           <div class="detail-section"><h3>Visit summary</h3>
             @if (auth.account()?.role === 'DOCTOR') {
@@ -244,6 +272,7 @@ export class AppointmentsPage implements OnInit, OnDestroy {
   protected readonly notes = signal<Note[]>([]);
   protected readonly prescriptions = signal<Prescription[]>([]);
   protected readonly labOrders = signal<LabOrder[]>([]);
+  protected readonly followUpTasks = signal<FollowUpTask[]>([]);
   protected readonly visitSummary = signal<VisitSummary | null>(null);
   protected readonly medicalHistory = signal<PatientMedicalHistory | null>(null);
   protected readonly medicalHistoryLoading = signal(false);
@@ -285,6 +314,7 @@ export class AppointmentsPage implements OnInit, OnDestroy {
   protected prescription = { medication: '', dosage: '', instructions: '' };
   protected labOrderDraft = { testName: '', instructions: '' };
   protected labResultDrafts: Record<number, string> = {};
+  protected followUpTaskDraft = { title: '', description: '', dueDate: '' };
   protected visitSummaryText = '';
   protected followUpInstructions = '';
   protected followUpDate = '';
@@ -429,6 +459,8 @@ export class AppointmentsPage implements OnInit, OnDestroy {
     this.labOrders.set([]);
     this.labOrderDraft = { testName: '', instructions: '' };
     this.labResultDrafts = {};
+    this.followUpTasks.set([]);
+    this.followUpTaskDraft = { title: '', description: '', dueDate: '' };
     this.visitSummary.set(null);
     this.visitSummaryText = '';
     this.followUpInstructions = '';
@@ -481,6 +513,8 @@ export class AppointmentsPage implements OnInit, OnDestroy {
     this.detailsLoading.set(true);
     this.note = '';
     this.prescription = { medication: '', dosage: '', instructions: '' };
+    this.followUpTasks.set([]);
+    this.followUpTaskDraft = { title: '', description: '', dueDate: '' };
     this.visitSummary.set(null);
     this.visitSummaryText = '';
     this.followUpInstructions = '';
@@ -497,6 +531,7 @@ export class AppointmentsPage implements OnInit, OnDestroy {
         notes: this.api.get<Note[]>(`/appointments/${appointment.id}/notes`),
         prescriptions: this.api.get<Prescription[]>(`/appointments/${appointment.id}/prescriptions`),
         labOrders: this.api.get<LabOrder[]>(`/appointments/${appointment.id}/lab-orders`),
+        followUpTasks: this.api.get<FollowUpTask[]>(`/appointments/${appointment.id}/follow-up-tasks`),
         visitSummary: appointment.status === 'COMPLETED'
           ? this.api.get<VisitSummary | null>(`/appointments/${appointment.id}/visit-summary`) : of(null),
       }));
@@ -504,6 +539,7 @@ export class AppointmentsPage implements OnInit, OnDestroy {
         this.notes.set(data.notes);
         this.prescriptions.set(data.prescriptions);
         this.labOrders.set(data.labOrders);
+        this.followUpTasks.set(data.followUpTasks);
         this.labResultDrafts = Object.fromEntries(
           data.labOrders.map(order => [order.id, order.result ?? '']),
         );
@@ -598,6 +634,10 @@ export class AppointmentsPage implements OnInit, OnDestroy {
       LAB_ORDER_CREATED: 'Lab test ordered',
       LAB_RESULT_PUBLISHED: 'Lab result published',
       LAB_RESULT_UPDATED: 'Lab result updated',
+      FOLLOW_UP_TASK_CREATED: 'Follow-up task added',
+      FOLLOW_UP_TASK_COMPLETED: 'Follow-up task completed',
+      FOLLOW_UP_TASK_HELP_REQUESTED: 'Help requested for a follow-up task',
+      FOLLOW_UP_TASK_REOPENED: 'Follow-up task reopened',
       APPOINTMENT_RESCHEDULED: 'Appointment rescheduled',
       RESCHEDULE_REQUESTED: 'Reschedule requested',
       RESCHEDULE_REQUEST_ACCEPTED: 'Reschedule request accepted',
@@ -606,6 +646,9 @@ export class AppointmentsPage implements OnInit, OnDestroy {
       RESCHEDULE_REQUEST_CLOSED: 'Reschedule request closed',
     };
     return labels[action] ?? action;
+  }
+  protected taskStatusLabel(status: FollowUpTaskStatus): string {
+    return status === 'COMPLETED' ? 'Completed' : status === 'NEEDS_HELP' ? 'Help requested' : 'Open';
   }
   protected async loadActivity(appointmentId: number): Promise<void> {
     const request = ++this.activityRequest;
@@ -803,6 +846,40 @@ export class AppointmentsPage implements OnInit, OnDestroy {
       ));
       await this.open(appointment);
       this.success.set('Lab test order added.');
+    } catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
+  }
+  protected async createFollowUpTask(appointment: Appointment): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    this.success.set('');
+    try {
+      await firstValueFrom(this.api.post<FollowUpTask>(
+        `/appointments/${appointment.id}/follow-up-tasks`,
+        this.followUpTaskDraft,
+      ));
+      await this.open(appointment);
+      this.success.set('Follow-up task added.');
+      await this.loadActivity(appointment.id);
+    } catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
+  }
+  protected async changeFollowUpTaskStatus(
+    appointment: Appointment, task: FollowUpTask, status: FollowUpTaskStatus,
+  ): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    this.success.set('');
+    try {
+      await firstValueFrom(this.api.patch<FollowUpTask>(
+        `/appointments/${appointment.id}/follow-up-tasks/${task.id}/status`,
+        { status },
+      ));
+      await this.open(appointment);
+      this.success.set(status === 'OPEN' ? 'Follow-up task reopened.'
+        : status === 'COMPLETED' ? 'Follow-up task marked complete.'
+          : 'Your doctor has been notified that you need help.');
+      await this.loadActivity(appointment.id);
     } catch (error: unknown) { this.error.set(errorMessage(error)); }
     finally { this.busy.set(false); }
   }

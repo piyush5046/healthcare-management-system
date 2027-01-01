@@ -107,6 +107,18 @@ export interface LabOrder {
   orderedAt: string;
   resultedAt: string | null;
 }
+export type FollowUpTaskStatus = 'OPEN' | 'COMPLETED' | 'NEEDS_HELP';
+export interface FollowUpTask {
+  id: number;
+  appointmentId: number;
+  title: string;
+  description: string | null;
+  dueDate: string;
+  status: FollowUpTaskStatus;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+}
 export interface VisitSummary {
   appointmentId: number;
   summary: string;

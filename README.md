@@ -26,6 +26,8 @@ incorrect.
   with patient access, an optional follow-up-date reminder, and audited edits.
 - Appointment-linked synthetic lab orders and results, visible to the patient and
   assigned doctor, with patient alerts and audited result publication/corrections.
+- Doctor-authored follow-up tasks for completed visits, with due-date reminders;
+  patients can mark them complete or request help, and doctors can reopen them.
 - Doctor-managed weekly availability in an IANA time zone, date-specific time off, and a
   patient-facing list of open 30-minute slots.
 - Time-off conflict review and in-app notices for affected patients.
@@ -401,8 +403,8 @@ API endpoints (base URL `http://localhost:8080/api`):
   automatically marked `CLOSED` when the appointment is cancelled or completed.
   - `GET /appointments/{id}/activity`: the appointment's patient and assigned
     doctor only. Returns recorded booking, check-in, visit-state, status,
-    rescheduling, reschedule-request, visit-summary and lab-result events in
-    chronological order, with the actor, role and timestamp. Successful reschedules include the
+    rescheduling, reschedule-request, visit-summary, lab-result and follow-up-task
+    events in chronological order, with the actor, role and timestamp. Successful reschedules include the
     previous and new times. This is a workflow summary, not a complete audit log;
     earlier events not captured by existing event records cannot be reconstructed.
   - `PATCH /appointments/{id}/status`: body `{"status":"CONFIRMED"}`. A doctor
@@ -426,6 +428,15 @@ API endpoints (base URL `http://localhost:8080/api`):
 - `PUT /appointments/{id}/lab-orders/{orderId}/result`: assigned doctor only;
   publishes or corrects the result text, and notifies the patient. Changes are
   audited without copying result content into audit events.
+- `GET /appointments/{id}/follow-up-tasks`: available to the appointment's
+  patient and assigned doctor only.
+- `POST /appointments/{id}/follow-up-tasks`: assigned doctor only after the
+  appointment is completed; body
+  `{"title":"Review the care plan","description":"Synthetic task details","dueDate":"2030-01-02"}`.
+- `PATCH /appointments/{id}/follow-up-tasks/{taskId}/status`: the patient can
+  set `COMPLETED` or `NEEDS_HELP`; the assigned doctor can reopen a task by
+  setting `OPEN`. Patients receive a one-time in-app reminder when an open task
+  is due. Changes are audited without copying task text into audit events.
 - `POST /appointments/{id}/notes`: assigned doctor only after confirmation or
   while the visit is in progress; body `{"content":"Synthetic example"}`.
 - `GET /appointments/{id}/notes`: available to the appointment's patient and
@@ -442,8 +453,9 @@ API endpoints (base URL `http://localhost:8080/api`):
   `resourceId`; invoice notifications use the invoice ID. Booking and patient
   rescheduling create in-app notices for both participants; status changes
   notify the other participant. Booking, status, rescheduling and reminder
-  notices link back to the appointment. Summary and lab-result publication and
-  follow-up reminders notify the patient in-app. Booking confirmations and appointment
+  notices link back to the appointment. Summary and lab-result publication,
+  follow-up task changes and due reminders notify the relevant participant
+  in-app. Booking confirmations and appointment
   changes are emailed to the relevant participants. Appointment reminder
   emails are opt-in; there is no SMS delivery.
 - `GET /notification-preferences`: returns the signed-in user's reminder
@@ -461,7 +473,7 @@ API endpoints (base URL `http://localhost:8080/api`):
   are case-insensitive substring matches; date filters accept ISO-8601 instants.
   The demo records successful registration and login, patient profile and
   medical-history reads, updates and sharing grants/revocations, appointment
-  and invoice reads and changes,
+  and invoice reads and changes, follow-up task creation and status changes,
   doctor review response changes, note and prescription creation and reads,
   availability and time-off changes, email verification and password updates.
   Events contain identifiers, actions and timestamps, not clinical content or

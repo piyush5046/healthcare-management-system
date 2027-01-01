@@ -26,6 +26,7 @@ import com.healthcare.repository.UserAccountRepository;
 import com.healthcare.service.AppointmentService;
 import com.healthcare.service.AppointmentReminderService;
 import com.healthcare.service.AppointmentWaitlistService;
+import com.healthcare.service.FollowUpTaskReminderService;
 import com.healthcare.service.VisitFollowUpReminderService;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.mail.SimpleMailMessage;
@@ -81,6 +82,7 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     @Autowired AppointmentService appointmentService;
     @Autowired AppointmentReminderService appointmentReminders;
     @Autowired AppointmentWaitlistService appointmentWaitlist;
+    @Autowired FollowUpTaskReminderService followUpTaskReminders;
     @Autowired VisitFollowUpReminderService visitFollowUpReminders;
     @MockBean JavaMailSender mailSender;
 
@@ -822,6 +824,100 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         assertEquals(1, reminderCount(patientId, appointmentId, Notification.Type.VISIT_FOLLOW_UP_REMINDER));
         assertEquals(0, reminderCount(users.findByEmail("summary-doctor@example.com").orElseThrow().getId(),
                 appointmentId, Notification.Type.VISIT_FOLLOW_UP_REMINDER));
+    }
+
+    @Test
+    void followUpTasksTrackPatientProgressAndSendDueReminders() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("task-patient@example.com");
+        register("task-other-patient@example.com");
+        String patient = login("task-patient@example.com", "patient-password-123");
+        String otherPatient = login("task-other-patient@example.com", "patient-password-123");
+        long patientId = users.findByEmail("task-patient@example.com").orElseThrow().getId();
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "task-doctor@example.com", "password", "task-doctor-password-123",
+                "name", "Task Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        long doctorUserId = users.findByEmail("task-doctor@example.com").orElseThrow().getId();
+        send(post("/doctors"), admin, Map.of(
+                "email", "task-other-doctor@example.com", "password", "task-other-doctor-password-123",
+                "name", "Other Task Doctor", "specialization", "General"))
+                .andExpect(status().isCreated());
+        String doctor = login("task-doctor@example.com", "task-doctor-password-123");
+        String otherDoctor = login("task-other-doctor@example.com", "task-other-doctor-password-123");
+        allowAllWeek(doctor);
+        allowAllWeek(otherDoctor);
+
+        Instant startsAt = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        long appointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String tasksPath = "/appointments/" + appointmentId + "/follow-up-tasks";
+        LocalDate dueDate = LocalDate.now(ZoneOffset.UTC).plusDays(2);
+        Map<String, Object> taskRequest = Map.of("title", "Review the care plan",
+                "description", "Synthetic follow-up instructions", "dueDate", dueDate.toString());
+        send(post(tasksPath), doctor, taskRequest).andExpect(status().isConflict());
+        send(post(tasksPath), patient, taskRequest).andExpect(status().isForbidden());
+
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "COMPLETED"))
+                .andExpect(status().isOk());
+        send(post(tasksPath), otherDoctor, taskRequest).andExpect(status().isNotFound());
+        send(post(tasksPath), doctor, Map.of("title", "Past task", "dueDate",
+                LocalDate.now(ZoneOffset.UTC).minusDays(1).toString())).andExpect(status().isBadRequest());
+
+        JsonNode created = body(send(post(tasksPath), doctor, taskRequest)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("OPEN"))
+                .andExpect(jsonPath("$.dueDate").value(dueDate.toString())));
+        long taskId = created.get("id").asLong();
+        String statusPath = tasksPath + "/" + taskId + "/status";
+        assertEquals(1, reminderCount(patientId, appointmentId, Notification.Type.FOLLOW_UP_TASK_ASSIGNED));
+
+        mvc.perform(get(tasksPath).header("Authorization", "Bearer " + otherPatient))
+                .andExpect(status().isNotFound());
+        mvc.perform(get(tasksPath).header("Authorization", "Bearer " + otherDoctor))
+                .andExpect(status().isNotFound());
+        mvc.perform(get(tasksPath).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].title").value("Review the care plan"));
+        send(patch(statusPath), patient, Map.of("status", "OPEN")).andExpect(status().isBadRequest());
+        send(patch(statusPath), doctor, Map.of("status", "COMPLETED")).andExpect(status().isBadRequest());
+
+        send(patch(statusPath), patient, Map.of("status", "NEEDS_HELP"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_HELP"));
+        assertEquals(1, reminderCount(doctorUserId, appointmentId,
+                Notification.Type.FOLLOW_UP_TASK_HELP_REQUESTED));
+        send(patch(statusPath), doctor, Map.of("status", "OPEN"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("OPEN"));
+        assertEquals(1, reminderCount(patientId, appointmentId, Notification.Type.FOLLOW_UP_TASK_REOPENED));
+
+        followUpTaskReminders.dispatchDueReminders(dueDate.minusDays(1));
+        assertEquals(0, reminderCount(patientId, appointmentId, Notification.Type.FOLLOW_UP_TASK_DUE));
+        followUpTaskReminders.dispatchDueReminders(dueDate);
+        followUpTaskReminders.dispatchDueReminders(dueDate);
+        assertEquals(1, reminderCount(patientId, appointmentId, Notification.Type.FOLLOW_UP_TASK_DUE));
+
+        send(patch(statusPath), patient, Map.of("status", "COMPLETED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.completedAt").isNotEmpty());
+        assertEquals(1, reminderCount(doctorUserId, appointmentId, Notification.Type.FOLLOW_UP_TASK_COMPLETED));
+        followUpTaskReminders.dispatchDueReminders(dueDate.plusDays(1));
+        assertEquals(1, reminderCount(patientId, appointmentId, Notification.Type.FOLLOW_UP_TASK_DUE));
+
+        List<AuditEvent> taskAudit = auditEvents
+                .findByResourceTypeAndResourceIdOrderByIdAsc("APPOINTMENT", appointmentId).stream()
+                .filter(event -> event.getAction().startsWith("FOLLOW_UP_TASK_")
+                        && !event.getAction().equals("FOLLOW_UP_TASKS_READ"))
+                .toList();
+        assertEquals(4, taskAudit.size());
+        JsonNode activity = body(mvc.perform(get("/appointments/" + appointmentId + "/activity")
+                .header("Authorization", "Bearer " + patient)).andExpect(status().isOk()));
+        assertTrue(activity.toString().contains("FOLLOW_UP_TASK_CREATED"));
+        assertTrue(activity.toString().contains("FOLLOW_UP_TASK_HELP_REQUESTED"));
+        assertTrue(activity.toString().contains("FOLLOW_UP_TASK_REOPENED"));
+        assertTrue(activity.toString().contains("FOLLOW_UP_TASK_COMPLETED"));
+        assertFalse(activity.toString().contains("Synthetic follow-up instructions"));
     }
 
     @Test

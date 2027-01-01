@@ -5,7 +5,7 @@ import { of, Subject, throwError } from 'rxjs';
 import { ApiService } from '../core/api.service';
 import { formatLocalSlot } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
-import { LabOrder } from '../core/models';
+import { FollowUpTask, LabOrder } from '../core/models';
 import { AppointmentsPage } from './appointments.page';
 
 describe('appointment rescheduling', () => {
@@ -450,6 +450,119 @@ describe('appointment rescheduling', () => {
     expect(root.textContent).toContain('Synthetic panel');
     expect(root.textContent).toContain('Synthetic result text');
     expect(root.querySelector('textarea[placeholder="Synthetic test result"]')).toBeNull();
+  });
+
+  it('lets a patient complete a follow-up task or request help', async () => {
+    const completed = { ...original, id: 36, status: 'COMPLETED' };
+    let tasks: FollowUpTask[] = [{
+      id: 7,
+      appointmentId: 36,
+      title: 'Review the care plan',
+      description: 'Synthetic task details',
+      dueDate: '2090-01-05',
+      status: 'OPEN',
+      createdAt: '2090-01-02T10:00:00Z',
+      updatedAt: '2090-01-02T10:00:00Z',
+      completedAt: null,
+    }];
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([completed]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
+      if (path === '/appointments/36/follow-up-tasks') return of(tasks);
+      if (path === '/appointments/36/visit-summary') return of(null);
+      return of([]);
+    });
+    api.patch.mockImplementation((_path: string, body: { status: FollowUpTask['status'] }) => {
+      tasks = [{ ...tasks[0], status: body.status,
+        completedAt: body.status === 'COMPLETED' ? '2090-01-02T12:00:00Z' : null }];
+      return of(tasks[0]);
+    });
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'View details')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Mark complete')!.click();
+    await fixture.whenStable();
+    await Promise.resolve();
+    fixture.detectChanges();
+    expect(api.patch).toHaveBeenCalledWith('/appointments/36/follow-up-tasks/7/status', { status: 'COMPLETED' });
+    expect(root.textContent).toContain('Completed · Due');
+
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Request help')!.click();
+    await fixture.whenStable();
+    await Promise.resolve();
+    fixture.detectChanges();
+    expect(api.patch).toHaveBeenLastCalledWith('/appointments/36/follow-up-tasks/7/status', { status: 'NEEDS_HELP' });
+    expect(root.textContent).toContain('Help requested · Due');
+  });
+
+  it('lets the assigned doctor add a dated follow-up task', async () => {
+    auth.account.mockReturnValue({ id: 3, role: 'DOCTOR' });
+    const completed = { ...original, id: 37, status: 'COMPLETED' };
+    const createdTask: FollowUpTask = {
+      id: 8,
+      appointmentId: 37,
+      title: 'Review the care plan',
+      description: 'Synthetic task details',
+      dueDate: '2090-01-05',
+      status: 'OPEN',
+      createdAt: '2090-01-02T10:00:00Z',
+      updatedAt: '2090-01-02T10:00:00Z',
+      completedAt: null,
+    };
+    let tasks: FollowUpTask[] = [];
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([completed]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
+      if (path === '/appointments/37/follow-up-tasks') return of(tasks);
+      if (path === '/appointments/37/visit-summary') return of(null);
+      return of([]);
+    });
+    api.post.mockImplementation((path: string) => {
+      if (path === '/appointments/37/follow-up-tasks') {
+        tasks = [createdTask];
+        return of(createdTask);
+      }
+      return of(null);
+    });
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'View details')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const title = root.querySelector<HTMLInputElement>('input[name="followUpTaskTitle"]')!;
+    title.value = createdTask.title;
+    title.dispatchEvent(new Event('input'));
+    const dueDate = root.querySelector<HTMLInputElement>('input[name="followUpTaskDueDate"]')!;
+    dueDate.value = createdTask.dueDate;
+    dueDate.dispatchEvent(new Event('input'));
+    const description = root.querySelector<HTMLTextAreaElement>('textarea[name="followUpTaskDescription"]')!;
+    description.value = createdTask.description!;
+    description.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    const form = Array.from(root.querySelectorAll('form'))
+      .find(candidate => candidate.textContent?.includes('Add follow-up task'))!;
+    form.dispatchEvent(new Event('submit'));
+    await fixture.whenStable();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(api.post).toHaveBeenCalledWith('/appointments/37/follow-up-tasks', {
+      title: createdTask.title,
+      description: createdTask.description,
+      dueDate: createdTask.dueDate,
+    });
+    expect(root.textContent).toContain('Review the care plan');
+    expect(root.textContent).toContain('Follow-up task added.');
   });
 
   it('lets the assigned doctor order a test and publish its result', async () => {
