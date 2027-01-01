@@ -33,12 +33,14 @@ public class AppointmentService {
     private final AuditService audit;
     private final NotificationService notifications;
     private final AvailabilityService availability;
+    private final AppointmentWaitlistService waitlist;
     private final TransactionTemplate transactions;
 
     public AppointmentService(AppointmentRepository appointments, AppointmentRescheduleRepository reschedules,
                               AppointmentRescheduleRequestRepository requests,
                               AppointmentAccess access, DoctorRepository doctors, UserAccountRepository users,
                               AuditService audit, NotificationService notifications, AvailabilityService availability,
+                              AppointmentWaitlistService waitlist,
                               PlatformTransactionManager transactionManager) {
         this.appointments = appointments;
         this.reschedules = reschedules;
@@ -49,6 +51,7 @@ public class AppointmentService {
         this.audit = audit;
         this.notifications = notifications;
         this.availability = availability;
+        this.waitlist = waitlist;
         this.transactions = new TransactionTemplate(transactionManager);
     }
 
@@ -110,9 +113,11 @@ public class AppointmentService {
             }
             validateSlot(startsAt);
             requireAvailableSlot(doctorId, startsAt);
+            Instant previousStartsAt = appointment.getStartsAt();
             reschedules.save(new AppointmentReschedule(appointment, patientId, appointment.getPatient().getRole(),
-                    appointment.getStartsAt(), startsAt));
+                    previousStartsAt, startsAt));
             appointment.setStartsAt(startsAt);
+            waitlist.notifySlotAvailable(doctorId, previousStartsAt);
             audit.record(patientId, "APPOINTMENT_RESCHEDULED", "APPOINTMENT", id);
             notifications.send(doctor.getUser().getId(), Notification.Type.APPOINTMENT_RESCHEDULED, id);
             return AppointmentResponse.from(appointment);
@@ -180,9 +185,11 @@ public class AppointmentService {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Proposed slot has passed");
             }
             requireAvailableSlot(doctorId, startsAt);
+            Instant previousStartsAt = appointment.getStartsAt();
             reschedules.save(new AppointmentReschedule(appointment, doctorUserId, doctor.getUser().getRole(),
-                    appointment.getStartsAt(), startsAt));
+                    previousStartsAt, startsAt));
             appointment.setStartsAt(startsAt);
+            waitlist.notifySlotAvailable(doctorId, previousStartsAt);
             request.resolve(AppointmentRescheduleRequest.Status.ACCEPTED);
             audit.record(doctorUserId, "APPOINTMENT_RESCHEDULED", "APPOINTMENT", id);
             audit.record(doctorUserId, "RESCHEDULE_REQUEST_ACCEPTED", "APPOINTMENT_RESCHEDULE_REQUEST", requestId);
@@ -270,6 +277,9 @@ public class AppointmentService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Invalid status transition");
         }
         appointment.setStatus(next);
+        if (next == Appointment.Status.CANCELLED) {
+            waitlist.notifySlotAvailable(appointment.getDoctor().getId(), appointment.getStartsAt());
+        }
         if (next == Appointment.Status.CANCELLED || next == Appointment.Status.COMPLETED) {
             requests.findByAppointmentIdAndStatus(id, AppointmentRescheduleRequest.Status.PENDING).ifPresent(request -> {
                 request.resolve(AppointmentRescheduleRequest.Status.CLOSED);
