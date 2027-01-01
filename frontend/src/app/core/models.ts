@@ -19,6 +19,15 @@ export interface Appointment {
   startsAt: string;
   status: AppointmentStatus;
 }
+export interface AppointmentWaitlistEntry {
+  id: number;
+  doctorId: number;
+  doctorName: string;
+  startsAt: string;
+  status: 'WAITING' | 'NOTIFIED' | 'WITHDRAWN';
+  createdAt: string;
+  notifiedAt: string | null;
+}
 export interface RescheduleHistory {
   id: number;
   actorId: number;

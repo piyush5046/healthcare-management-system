@@ -32,11 +32,21 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
     @Test
     void upgradesLegacySchemaWithoutLosingData() {
         Assumptions.assumeTrue(System.getenv("HEALTHCARE_MYSQL_TEST_URL") != null);
-        assertEquals(6, flyway.info().applied().length);
+        assertEquals(7, flyway.info().applied().length);
 
         jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (1,'patient@example.test','demo','PATIENT')");
         jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (2,'doctor@example.test','demo','DOCTOR')");
         jdbc.update("INSERT INTO doctors (id,name,specialization,user_id) VALUES (1,'Demo Doctor','General',2)");
+        for (String status : List.of("WAITING", "NOTIFIED", "WITHDRAWN")) {
+            jdbc.update("INSERT INTO appointment_waitlist (patient_id,doctor_id,starts_at,status,created_at) " +
+                    "VALUES (1,1,'2030-01-01 09:00:00',?,NOW())", status);
+            assertEquals(status, jdbc.queryForObject("SELECT status FROM appointment_waitlist", String.class));
+            jdbc.update("DELETE FROM appointment_waitlist");
+        }
+        UncategorizedSQLException invalidStatus = assertThrows(UncategorizedSQLException.class, () -> jdbc.update(
+                "INSERT INTO appointment_waitlist (patient_id,doctor_id,starts_at,status,created_at) " +
+                        "VALUES (1,1,'2030-01-01 09:00:00','INVALID',NOW())"));
+        assertEquals(3819, invalidStatus.getSQLException().getErrorCode());
         jdbc.update("INSERT INTO appointments (id,starts_at,status,doctor_id,patient_id) " +
                 "VALUES (1,'2030-01-01 09:00:00','CONFIRMED',1,1)");
         jdbc.update("INSERT INTO notifications (id,user_id,type,resource_id,created_at) " +
@@ -45,7 +55,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
                 "NOTE_ADDED", "INVOICE_ISSUED", "INVOICE_MARKED_PAID", "APPOINTMENT_TIME_OFF_CONFLICT",
                 "APPOINTMENT_RESCHEDULED", "RESCHEDULE_REQUESTED", "RESCHEDULE_REQUEST_ACCEPTED",
                 "RESCHEDULE_REQUEST_DECLINED", "RESCHEDULE_REQUEST_WITHDRAWN",
-                "APPOINTMENT_REMINDER_24_HOURS", "APPOINTMENT_REMINDER_1_HOUR");
+                "APPOINTMENT_REMINDER_24_HOURS", "APPOINTMENT_REMINDER_1_HOUR", "WAITLIST_SLOT_AVAILABLE");
         for (String type : types) {
             jdbc.update("INSERT INTO notifications (user_id,type,resource_id,created_at) VALUES (1,?,1,NOW())", type);
         }
@@ -56,14 +66,16 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
         jdbc.execute("ALTER TABLE user_accounts DROP COLUMN reminder_in_app_24_hours, " +
                 "DROP COLUMN reminder_email_24_hours, DROP COLUMN reminder_in_app_1_hour, " +
                 "DROP COLUMN reminder_email_1_hour");
-        jdbc.update("DELETE FROM flyway_schema_history WHERE version IN ('5','6')");
+        jdbc.update("DELETE FROM flyway_schema_history WHERE version IN ('5','6','7')");
+        jdbc.execute("DROP TABLE appointment_waitlist");
         assertNotificationRejected("APPOINTMENT_REMINDER_24_HOURS");
-        assertEquals(2, flyway.migrate().migrationsExecuted);
+        assertEquals(3, flyway.migrate().migrationsExecuted);
         for (String type : types) {
             jdbc.update("INSERT INTO notifications (user_id,type,resource_id,created_at) VALUES (1,?,1,NOW())", type);
         }
         assertNotificationRejected("INVALID");
         jdbc.update("DELETE FROM notifications WHERE id <> 1");
+        jdbc.execute("DROP TABLE appointment_waitlist");
         jdbc.execute("DROP TABLE appointment_reschedule_requests");
         jdbc.execute("DROP TABLE appointment_reschedules");
         jdbc.execute("DROP TABLE appointment_reminders");
@@ -84,11 +96,14 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
 
         Flyway upgrade = Flyway.configure().dataSource(dataSource).baselineVersion("0")
                 .baselineOnMigrate(true).load();
-        assertEquals(6, upgrade.migrate().migrationsExecuted);
+        assertEquals(7, upgrade.migrate().migrationsExecuted);
         assertEquals(0, upgrade.migrate().migrationsExecuted);
         assertEquals("CONFIRMED", jdbc.queryForObject("SELECT status FROM appointments WHERE id=1", String.class));
         assertEquals("UTC", jdbc.queryForObject("SELECT timezone_id FROM doctors WHERE id=1", String.class));
         assertEquals("APPOINTMENT_BOOKED", jdbc.queryForObject("SELECT type FROM notifications WHERE id=1", String.class));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.table_constraints " +
+                "WHERE table_schema=DATABASE() AND table_name='notifications' " +
+                "AND constraint_name='chk_notification_type' AND constraint_type='CHECK'", Integer.class));
         assertEquals(Boolean.TRUE, jdbc.queryForObject("SELECT reminder_in_app_24_hours FROM user_accounts WHERE id=1", Boolean.class));
         assertEquals(Boolean.FALSE, jdbc.queryForObject("SELECT reminder_email_24_hours FROM user_accounts WHERE id=1", Boolean.class));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM appointment_reschedules", Integer.class));
@@ -96,7 +111,8 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
         for (String type : List.of("APPOINTMENT_TIME_OFF_CONFLICT", "APPOINTMENT_RESCHEDULED",
                 "RESCHEDULE_REQUESTED", "RESCHEDULE_REQUEST_ACCEPTED",
                 "RESCHEDULE_REQUEST_DECLINED", "RESCHEDULE_REQUEST_WITHDRAWN",
-                "APPOINTMENT_REMINDER_24_HOURS", "APPOINTMENT_REMINDER_1_HOUR")) {
+                "APPOINTMENT_REMINDER_24_HOURS", "APPOINTMENT_REMINDER_1_HOUR",
+                "WAITLIST_SLOT_AVAILABLE")) {
             jdbc.update("INSERT INTO notifications (user_id,type,resource_id,created_at) VALUES (1,?,1,NOW())", type);
             assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM notifications WHERE type=?", Integer.class, type));
         }

@@ -112,4 +112,15 @@ public class DoctorController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid date", error);
         }
     }
+
+    @GetMapping("/{id}/waitlist-slots")
+    @PreAuthorize("hasRole('PATIENT')")
+    public List<Instant> waitlistSlots(@PathVariable Long id, @RequestParam(required = false) String date) {
+        try {
+            if (date == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Date is required");
+            return availability.waitlistSlots(id, LocalDate.parse(date));
+        } catch (DateTimeException error) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid date", error);
+        }
+    }
 }

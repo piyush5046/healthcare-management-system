@@ -187,6 +187,15 @@ public class AvailabilityService {
 
     @Transactional(readOnly = true)
     public List<Instant> availableSlots(Long doctorId, LocalDate date) {
+        return slots(doctorId, date, false);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Instant> waitlistSlots(Long doctorId, LocalDate date) {
+        return slots(doctorId, date, true);
+    }
+
+    private List<Instant> slots(Long doctorId, LocalDate date, boolean bookedOnly) {
         Doctor doctor = doctors.findById(doctorId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         if (date.getYear() > 9998) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Date is out of range");
         ZoneId zone = validateTimezone(doctor.getTimezone());
@@ -205,7 +214,7 @@ public class AvailabilityService {
                     int slotMinute = minute;
                     boolean blocked = blocks.stream().anyMatch(block -> block.getStartMinute() < slotMinute + 30
                             && block.getEndMinute() > slotMinute);
-                    if (slot.isAfter(now) && !booked.contains(slot) && !blocked) result.add(slot);
+                    if (slot.isAfter(now) && booked.contains(slot) == bookedOnly && !blocked) result.add(slot);
                 }
             }
         }

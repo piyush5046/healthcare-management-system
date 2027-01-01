@@ -304,6 +304,102 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
+    void waitlistNotifiesPatientsAfterCancellationWithoutBookingAutomatically() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("waitlist-owner@example.com");
+        register("waitlist-patient@example.com");
+        register("waitlist-second@example.com");
+        String owner = login("waitlist-owner@example.com", "patient-password-123");
+        String patient = login("waitlist-patient@example.com", "patient-password-123");
+        String second = login("waitlist-second@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "waitlist-doctor@example.com", "password", "doctor-password-123",
+                "name", "Waitlist Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("waitlist-doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctor);
+        Instant startsAt = LocalDate.now(ZoneId.of("UTC")).plusDays(2).atTime(10, 0)
+                .atZone(ZoneId.of("UTC")).toInstant();
+        long appointmentId = body(send(post("/appointments"), owner,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+
+        JsonNode availableForWaitlist = body(mvc.perform(get("/doctors/" + doctorId + "/waitlist-slots")
+                        .param("date", LocalDate.ofInstant(startsAt, ZoneId.of("UTC")).toString())
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()));
+        assertEquals(startsAt.toString(), availableForWaitlist.get(0).asText());
+        long entryId = body(send(post("/waitlist"), patient,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("WAITING"))
+                .andExpect(jsonPath("$.doctorName").value("Waitlist Doctor"))).get("id").asLong();
+        long withdrawnId = body(send(post("/waitlist"), second,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(post("/waitlist"), patient, Map.of("doctorId", doctorId, "startsAt", startsAt.toString()))
+                .andExpect(status().isConflict());
+        send(delete("/waitlist/" + entryId), second, Map.of()).andExpect(status().isNotFound());
+        send(delete("/waitlist/" + withdrawnId), second, Map.of()).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("WITHDRAWN"));
+        mvc.perform(get("/waitlist").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(entryId));
+        mvc.perform(get("/waitlist").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isForbidden());
+
+        send(patch("/appointments/" + appointmentId + "/status"), owner, Map.of("status", "CANCELLED"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/waitlist").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("NOTIFIED"))
+                .andExpect(jsonPath("$[0].notifiedAt").isNotEmpty());
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.type == 'WAITLIST_SLOT_AVAILABLE' && @.resourceId == " + entryId + ")]").isNotEmpty());
+        mvc.perform(get("/appointments").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        send(post("/waitlist"), second, Map.of("doctorId", doctorId, "startsAt", startsAt.toString()))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.type == 'WAITLIST_SLOT_AVAILABLE')]").isEmpty());
+        JsonNode availableSlots = body(mvc.perform(get("/doctors/" + doctorId + "/slots")
+                        .param("date", LocalDate.ofInstant(startsAt, ZoneId.of("UTC")).toString())
+                        .header("Authorization", "Bearer " + patient)).andExpect(status().isOk()));
+        org.junit.jupiter.api.Assertions.assertTrue(availableSlots.toString().contains(startsAt.toString()));
+    }
+
+    @Test
+    void reschedulingNotifiesWaitlistForTheReleasedSlot() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("waitlist-reschedule-owner@example.com");
+        register("waitlist-reschedule-patient@example.com");
+        String owner = login("waitlist-reschedule-owner@example.com", "patient-password-123");
+        String patient = login("waitlist-reschedule-patient@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "waitlist-reschedule-doctor@example.com", "password", "doctor-password-123",
+                "name", "Waitlist Reschedule Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("waitlist-reschedule-doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctor);
+        LocalDate date = LocalDate.now(ZoneId.of("UTC")).plusDays(2);
+        Instant oldStartsAt = date.atTime(10, 0).atZone(ZoneId.of("UTC")).toInstant();
+        Instant newStartsAt = oldStartsAt.plusSeconds(3600);
+        long appointmentId = body(send(post("/appointments"), owner,
+                Map.of("doctorId", doctorId, "startsAt", oldStartsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        long entryId = body(send(post("/waitlist"), patient,
+                Map.of("doctorId", doctorId, "startsAt", oldStartsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(patch("/appointments/" + appointmentId + "/reschedule"), owner,
+                Map.of("startsAt", newStartsAt.toString())).andExpect(status().isOk());
+        mvc.perform(get("/waitlist").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(entryId))
+                .andExpect(jsonPath("$[0].status").value("NOTIFIED"));
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.type == 'WAITLIST_SLOT_AVAILABLE' && @.resourceId == " + entryId + ")]").isNotEmpty());
+    }
+
+    @Test
     void weeklyAvailabilityControlsNewBookingsAndLeavesExistingVisitsIntact() throws Exception {
         String admin = login("admin@example.com", "admin-password-123");
         register("availability-patient@example.com");

@@ -13,6 +13,7 @@ import com.healthcare.repository.DoctorRepository;
 import com.healthcare.repository.UserAccountRepository;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
@@ -33,12 +34,14 @@ public class AppointmentService {
     private final AuditService audit;
     private final NotificationService notifications;
     private final AvailabilityService availability;
+    private final AppointmentWaitlistService waitlist;
     private final TransactionTemplate transactions;
 
     public AppointmentService(AppointmentRepository appointments, AppointmentRescheduleRepository reschedules,
                               AppointmentRescheduleRequestRepository requests,
                               AppointmentAccess access, DoctorRepository doctors, UserAccountRepository users,
                               AuditService audit, NotificationService notifications, AvailabilityService availability,
+                              AppointmentWaitlistService waitlist,
                               PlatformTransactionManager transactionManager) {
         this.appointments = appointments;
         this.reschedules = reschedules;
@@ -49,6 +52,7 @@ public class AppointmentService {
         this.audit = audit;
         this.notifications = notifications;
         this.availability = availability;
+        this.waitlist = waitlist;
         this.transactions = new TransactionTemplate(transactionManager);
     }
 
@@ -110,9 +114,11 @@ public class AppointmentService {
             }
             validateSlot(startsAt);
             requireAvailableSlot(doctorId, startsAt);
+            Instant previousStartsAt = appointment.getStartsAt();
             reschedules.save(new AppointmentReschedule(appointment, patientId, appointment.getPatient().getRole(),
-                    appointment.getStartsAt(), startsAt));
+                    previousStartsAt, startsAt));
             appointment.setStartsAt(startsAt);
+            waitlist.notifySlotAvailable(doctorId, previousStartsAt);
             audit.record(patientId, "APPOINTMENT_RESCHEDULED", "APPOINTMENT", id);
             notifications.send(doctor.getUser().getId(), Notification.Type.APPOINTMENT_RESCHEDULED, id);
             return AppointmentResponse.from(appointment);
@@ -180,9 +186,11 @@ public class AppointmentService {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Proposed slot has passed");
             }
             requireAvailableSlot(doctorId, startsAt);
+            Instant previousStartsAt = appointment.getStartsAt();
             reschedules.save(new AppointmentReschedule(appointment, doctorUserId, doctor.getUser().getRole(),
-                    appointment.getStartsAt(), startsAt));
+                    previousStartsAt, startsAt));
             appointment.setStartsAt(startsAt);
+            waitlist.notifySlotAvailable(doctorId, previousStartsAt);
             request.resolve(AppointmentRescheduleRequest.Status.ACCEPTED);
             audit.record(doctorUserId, "APPOINTMENT_RESCHEDULED", "APPOINTMENT", id);
             audit.record(doctorUserId, "RESCHEDULE_REQUEST_ACCEPTED", "APPOINTMENT_RESCHEDULE_REQUEST", requestId);
@@ -251,14 +259,28 @@ public class AppointmentService {
         return result.stream().map(AppointmentResponse::from).toList();
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NEVER)
     public AppointmentResponse changeStatus(Long id, Appointment.Status next, Authentication auth) {
+        Long userId = (Long) auth.getPrincipal();
+        Optional<Long> doctorIdForPatient = hasRole(auth, "PATIENT")
+                ? appointments.findDoctorIdForPatient(id, userId) : Optional.empty();
+        Long doctorId = doctorIdForPatient.or(() -> hasRole(auth, "DOCTOR")
+                ? appointments.findDoctorIdForDoctor(id, userId) : Optional.empty())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        return transactions.execute(status -> {
+            doctors.findByIdForUpdate(doctorId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+            return changeStatusLocked(id, doctorId, next, auth);
+        });
+    }
+
+    private AppointmentResponse changeStatusLocked(Long id, Long doctorId, Appointment.Status next, Authentication auth) {
         Appointment appointment = appointments.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         Long userId = (Long) auth.getPrincipal();
         boolean patient = hasRole(auth, "PATIENT") && appointment.getPatient().getId().equals(userId);
         boolean doctor = hasRole(auth, "DOCTOR") && appointment.getDoctor().getUser().getId().equals(userId);
-        if (!patient && !doctor) {
+        if ((!patient && !doctor) || !appointment.getDoctor().getId().equals(doctorId)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
         Appointment.Status current = appointment.getStatus();
@@ -270,6 +292,9 @@ public class AppointmentService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Invalid status transition");
         }
         appointment.setStatus(next);
+        if (next == Appointment.Status.CANCELLED) {
+            waitlist.notifySlotAvailable(appointment.getDoctor().getId(), appointment.getStartsAt());
+        }
         if (next == Appointment.Status.CANCELLED || next == Appointment.Status.COMPLETED) {
             requests.findByAppointmentIdAndStatus(id, AppointmentRescheduleRequest.Status.PENDING).ifPresent(request -> {
                 request.resolve(AppointmentRescheduleRequest.Status.CLOSED);

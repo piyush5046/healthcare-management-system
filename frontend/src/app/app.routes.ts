@@ -10,6 +10,7 @@ import { NotificationsPage } from './pages/notifications.page';
 import { AuditPage } from './pages/audit.page';
 import { AvailabilityPage } from './pages/availability.page';
 import { NotificationPreferencesPage } from './pages/notification-preferences.page';
+import { WaitlistPage } from './pages/waitlist.page';
 
 export const routes: Routes = [
   { path: 'login', component: AuthPage },
@@ -21,6 +22,7 @@ export const routes: Routes = [
   { path: 'invoices', component: InvoicesPage, canActivate: [authGuard, roleGuard('PATIENT', 'ADMIN')] },
   { path: 'notifications', component: NotificationsPage, canActivate: [authGuard] },
   { path: 'notification-preferences', component: NotificationPreferencesPage, canActivate: [authGuard] },
+  { path: 'waitlist', component: WaitlistPage, canActivate: [authGuard, roleGuard('PATIENT')] },
   { path: 'audit', component: AuditPage, canActivate: [authGuard, roleGuard('ADMIN')] },
   { path: '**', redirectTo: '' },
 ];

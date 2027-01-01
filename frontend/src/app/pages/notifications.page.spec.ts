@@ -20,6 +20,7 @@ describe('notifications page', () => {
     api.get.mockReturnValue(of([
       { id: 1, type: 'APPOINTMENT_REMINDER_24_HOURS', resourceId: 7, createdAt: '2030-01-01T10:00:00Z', readAt: null },
       { id: 2, type: 'APPOINTMENT_REMINDER_1_HOUR', resourceId: 8, createdAt: '2030-01-02T10:00:00Z', readAt: null },
+      { id: 3, type: 'WAITLIST_SLOT_AVAILABLE', resourceId: 9, createdAt: '2030-01-03T10:00:00Z', readAt: null },
     ]));
     const fixture = TestBed.createComponent(NotificationsPage);
     fixture.detectChanges();
@@ -29,7 +30,8 @@ describe('notifications page', () => {
     const root: HTMLElement = fixture.nativeElement;
     expect(root.textContent).toContain('Appointment starts in 24 hours');
     expect(root.textContent).toContain('Appointment starts in 1 hour');
+    expect(root.textContent).toContain('A waitlisted appointment slot opened; it is not reserved');
     expect(Array.from(root.querySelectorAll('a')).map(link => link.textContent?.trim()))
-      .toEqual(['View appointment', 'View appointment']);
+      .toEqual(['View appointment', 'View appointment', 'View waitlist']);
   });
 });

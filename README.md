@@ -20,6 +20,8 @@ incorrect.
 - Time-off conflict review and in-app notices for affected patients.
 - Configurable in-app and email appointment reminders for patients and doctors,
   24 hours and 1 hour before a scheduled or confirmed visit.
+- Patient waitlists for occupied appointment slots, with in-app notices when
+  cancellation or rescheduling opens a slot; waitlist notices never book.
 - Admin-managed demo invoices, in-app notifications and selected audit events.
 - Role-specific frontend for patients, doctors, and administrators.
 
@@ -138,6 +140,12 @@ reminders are on by default; email is opt-in. Email uses the account email
 address and requires SMTP configuration. Reminder delivery is recorded per
 appointment start time and lead time, so rescheduled visits use their new time.
 Cancelled or completed visits are not reminded.
+Patients can join a waitlist for a currently occupied slot within the doctor's
+availability. If an appointment is cancelled or moved, the system notifies
+waiting patients only when the old slot remains open and within the doctor's
+schedule. Multiple patients may be notified; the slot is not reserved, and they
+must book it themselves if it is still available. Patients can withdraw or
+rejoin their own waitlist entries.
 
 The appointment's patient and doctor can view recorded rescheduling history,
 including the old and new times, actor, and change time. History begins when
@@ -211,6 +219,15 @@ API endpoints (base URL `http://localhost:8080/api`):
   future, unbooked slots on the date in that doctor's time zone. The result is
   a JSON array of UTC timestamps. The list is advisory: another booking or schedule change may
   make a slot unavailable before it is submitted.
+- `GET /doctors/{id}/waitlist-slots?date=2030-01-07`: patients can list future
+  occupied slots that fall within a doctor's availability and are not blocked
+  by time off. The date uses the doctor's time zone.
+- `GET /waitlist`: patient only; list the patient's own waitlist entries.
+- `POST /waitlist`: patient only; join an occupied slot using
+  `{"doctorId":1,"startsAt":"2030-01-07T14:00:00Z"}`. Joining does not reserve
+  the slot or create an appointment. Duplicate active entries return `409`.
+- `DELETE /waitlist/{id}`: patient only; withdraw an owned entry. A waitlisted
+  slot notification is advisory; the patient must book the slot separately.
 - `POST /appointments`: patient only, body
   `{"doctorId":1,"startsAt":"2030-01-01T14:00:00Z"}`. Use a future UTC instant
   returned from the doctor's saved availability and outside time-off blocks. A
