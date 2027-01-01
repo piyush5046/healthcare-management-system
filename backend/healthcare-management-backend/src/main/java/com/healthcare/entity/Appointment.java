@@ -4,7 +4,10 @@ import jakarta.persistence.*;
 import java.time.Instant;
 
 @Entity
-@Table(name = "appointments", indexes = @Index(name = "idx_appointment_slot", columnList = "doctor_id,starts_at"))
+@Table(name = "appointments", indexes = {
+        @Index(name = "idx_appointment_slot", columnList = "doctor_id,starts_at"),
+        @Index(name = "idx_appointment_reminder_due", columnList = "status,starts_at")
+})
 public class Appointment {
     public enum Status { SCHEDULED, CONFIRMED, COMPLETED, CANCELLED }
 

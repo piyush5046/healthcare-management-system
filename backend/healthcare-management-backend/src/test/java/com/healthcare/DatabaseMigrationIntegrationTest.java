@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 
@@ -31,7 +32,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
     @Test
     void upgradesLegacySchemaWithoutLosingData() {
         Assumptions.assumeTrue(System.getenv("HEALTHCARE_MYSQL_TEST_URL") != null);
-        assertEquals(3, flyway.info().applied().length);
+        assertEquals(5, flyway.info().applied().length);
 
         jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (1,'patient@example.test','demo','PATIENT')");
         jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (2,'doctor@example.test','demo','DOCTOR')");
@@ -40,8 +41,30 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
                 "VALUES (1,'2030-01-01 09:00:00','CONFIRMED',1,1)");
         jdbc.update("INSERT INTO notifications (id,user_id,type,resource_id,created_at) " +
                 "VALUES (1,1,'APPOINTMENT_BOOKED',1,NOW())");
+        List<String> types = List.of("APPOINTMENT_BOOKED", "APPOINTMENT_STATUS_CHANGED", "PRESCRIPTION_ADDED",
+                "NOTE_ADDED", "INVOICE_ISSUED", "INVOICE_MARKED_PAID", "APPOINTMENT_TIME_OFF_CONFLICT",
+                "APPOINTMENT_RESCHEDULED", "RESCHEDULE_REQUESTED", "RESCHEDULE_REQUEST_ACCEPTED",
+                "RESCHEDULE_REQUEST_DECLINED", "RESCHEDULE_REQUEST_WITHDRAWN",
+                "APPOINTMENT_REMINDER_24_HOURS", "APPOINTMENT_REMINDER_1_HOUR");
+        for (String type : types) {
+            jdbc.update("INSERT INTO notifications (user_id,type,resource_id,created_at) VALUES (1,?,1,NOW())", type);
+        }
+        assertNotificationRejected("INVALID");
+        jdbc.update("DELETE FROM notifications WHERE id <> 1");
+        jdbc.execute("ALTER TABLE notifications DROP CHECK chk_notification_type, " +
+                "ADD CONSTRAINT chk_notification_type CHECK (type IN ('APPOINTMENT_BOOKED'))");
+        jdbc.update("DELETE FROM flyway_schema_history WHERE version='5'");
+        assertNotificationRejected("APPOINTMENT_REMINDER_24_HOURS");
+        assertEquals(1, flyway.migrate().migrationsExecuted);
+        for (String type : types) {
+            jdbc.update("INSERT INTO notifications (user_id,type,resource_id,created_at) VALUES (1,?,1,NOW())", type);
+        }
+        assertNotificationRejected("INVALID");
+        jdbc.update("DELETE FROM notifications WHERE id <> 1");
         jdbc.execute("DROP TABLE appointment_reschedule_requests");
         jdbc.execute("DROP TABLE appointment_reschedules");
+        jdbc.execute("DROP TABLE appointment_reminders");
+        jdbc.execute("ALTER TABLE appointments DROP INDEX idx_appointment_reminder_due");
         jdbc.execute("ALTER TABLE doctors DROP COLUMN timezone_id");
         jdbc.execute("ALTER TABLE notifications DROP CHECK chk_notification_type");
         jdbc.execute("ALTER TABLE notifications MODIFY COLUMN type " +
@@ -55,7 +78,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
 
         Flyway upgrade = Flyway.configure().dataSource(dataSource).baselineVersion("0")
                 .baselineOnMigrate(true).load();
-        assertEquals(3, upgrade.migrate().migrationsExecuted);
+        assertEquals(5, upgrade.migrate().migrationsExecuted);
         assertEquals(0, upgrade.migrate().migrationsExecuted);
         assertEquals("CONFIRMED", jdbc.queryForObject("SELECT status FROM appointments WHERE id=1", String.class));
         assertEquals("UTC", jdbc.queryForObject("SELECT timezone_id FROM doctors WHERE id=1", String.class));
@@ -64,7 +87,8 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM appointment_reschedule_requests", Integer.class));
         for (String type : List.of("APPOINTMENT_TIME_OFF_CONFLICT", "APPOINTMENT_RESCHEDULED",
                 "RESCHEDULE_REQUESTED", "RESCHEDULE_REQUEST_ACCEPTED",
-                "RESCHEDULE_REQUEST_DECLINED", "RESCHEDULE_REQUEST_WITHDRAWN")) {
+                "RESCHEDULE_REQUEST_DECLINED", "RESCHEDULE_REQUEST_WITHDRAWN",
+                "APPOINTMENT_REMINDER_24_HOURS", "APPOINTMENT_REMINDER_1_HOUR")) {
             jdbc.update("INSERT INTO notifications (user_id,type,resource_id,created_at) VALUES (1,?,1,NOW())", type);
             assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM notifications WHERE type=?", Integer.class, type));
         }
@@ -79,5 +103,11 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
         assertEquals("APPOINTMENT_BOOKED", jdbc.queryForObject("SELECT type FROM notifications WHERE id=1", String.class));
         assertEquals("enum", jdbc.queryForObject("SELECT DATA_TYPE FROM information_schema.columns " +
                 "WHERE table_schema=DATABASE() AND table_name='notifications' AND column_name='type'", String.class));
+    }
+
+    private void assertNotificationRejected(String type) {
+        UncategorizedSQLException exception = assertThrows(UncategorizedSQLException.class, () -> jdbc.update(
+                "INSERT INTO notifications (user_id,type,resource_id,created_at) VALUES (1,?,1,NOW())", type));
+        assertEquals(3819, exception.getSQLException().getErrorCode());
     }
 }

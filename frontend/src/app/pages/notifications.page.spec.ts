@@ -1,0 +1,35 @@
+import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { of } from 'rxjs';
+import { ApiService } from '../core/api.service';
+import { NotificationsPage } from './notifications.page';
+
+describe('notifications page', () => {
+  const api = { get: vi.fn(), patch: vi.fn() };
+
+  beforeEach(() => {
+    api.get.mockReset();
+    api.patch.mockReset();
+    TestBed.configureTestingModule({
+      imports: [NotificationsPage],
+      providers: [{ provide: ApiService, useValue: api }, provideRouter([])],
+    });
+  });
+
+  it('labels appointment reminders and links to the appointment', async () => {
+    api.get.mockReturnValue(of([
+      { id: 1, type: 'APPOINTMENT_REMINDER_24_HOURS', resourceId: 7, createdAt: '2030-01-01T10:00:00Z', readAt: null },
+      { id: 2, type: 'APPOINTMENT_REMINDER_1_HOUR', resourceId: 8, createdAt: '2030-01-02T10:00:00Z', readAt: null },
+    ]));
+    const fixture = TestBed.createComponent(NotificationsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.textContent).toContain('Appointment starts in 24 hours');
+    expect(root.textContent).toContain('Appointment starts in 1 hour');
+    expect(Array.from(root.querySelectorAll('a')).map(link => link.textContent?.trim()))
+      .toEqual(['View appointment', 'View appointment']);
+  });
+});

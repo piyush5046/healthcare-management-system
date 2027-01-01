@@ -12,7 +12,7 @@ import { Notification } from '../core/models';
     @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
     <section class="card"><div class="card-header"><div><div class="eyebrow">YOUR UPDATES</div><h2>Recent activity</h2></div><span class="count-pill">Latest 100</span></div>
       @if (loading()) { <div class="loading">Loading notifications…</div> } @else if (notifications().length === 0) { <div class="empty"><span class="empty-icon">◇</span><strong>All caught up</strong><p>New notifications will appear here.</p></div> }
-      @for (notification of notifications(); track notification.id) { <div class="list-row"><div class="list-avatar">{{ notification.readAt ? '◇' : '●' }}</div><div class="row-main"><strong>{{ label(notification.type) }}</strong><small>{{ resourceLabel(notification.type) }} #{{ notification.resourceId }} · {{ notification.createdAt | date:'medium' }}</small>@if (notification.type === 'APPOINTMENT_RESCHEDULED' || notification.type.startsWith('RESCHEDULE_REQUEST')) { <a [routerLink]="['/appointments']" [queryParams]="{ appointmentId: notification.resourceId }">{{ notification.type === 'APPOINTMENT_RESCHEDULED' ? 'View rescheduling history' : 'View rescheduling request' }}</a> }</div>@if (!notification.readAt) { <button class="button subtle" type="button" [disabled]="busy()" (click)="markRead(notification)">Mark read</button> } @else { <span class="muted">Read</span> }</div> }
+      @for (notification of notifications(); track notification.id) { <div class="list-row"><div class="list-avatar">{{ notification.readAt ? '◇' : '●' }}</div><div class="row-main"><strong>{{ label(notification.type) }}</strong><small>{{ resourceLabel(notification.type) }} #{{ notification.resourceId }} · {{ notification.createdAt | date:'medium' }}</small>@if (notification.type === 'APPOINTMENT_RESCHEDULED' || notification.type.startsWith('RESCHEDULE_REQUEST') || notification.type.startsWith('APPOINTMENT_REMINDER_')) { <a [routerLink]="['/appointments']" [queryParams]="{ appointmentId: notification.resourceId }">{{ notification.type === 'APPOINTMENT_RESCHEDULED' ? 'View rescheduling history' : notification.type.startsWith('RESCHEDULE_REQUEST') ? 'View rescheduling request' : 'View appointment' }}</a> }</div>@if (!notification.readAt) { <button class="button subtle" type="button" [disabled]="busy()" (click)="markRead(notification)">Mark read</button> } @else { <span class="muted">Read</span> }</div> }
     </section>
   `,
 })
@@ -25,7 +25,9 @@ export class NotificationsPage implements OnInit {
 
   ngOnInit(): void { void this.load(); }
   protected label(value: string): string {
-    return value === 'APPOINTMENT_TIME_OFF_CONFLICT' ? 'Doctor time off was reported for an appointment; it was not automatically cancelled' :
+    return value === 'APPOINTMENT_REMINDER_24_HOURS' ? 'Appointment starts in 24 hours' :
+      value === 'APPOINTMENT_REMINDER_1_HOUR' ? 'Appointment starts in 1 hour' :
+      value === 'APPOINTMENT_TIME_OFF_CONFLICT' ? 'Doctor time off was reported for an appointment; it was not automatically cancelled' :
       value === 'APPOINTMENT_RESCHEDULED' ? 'A patient rescheduled an appointment' :
       value === 'RESCHEDULE_REQUESTED' ? 'A patient requested a new appointment time' :
       value === 'RESCHEDULE_REQUEST_ACCEPTED' ? 'Your doctor accepted your rescheduling request' :
