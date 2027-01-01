@@ -109,3 +109,10 @@ export interface AuditEvent {
   resourceId: number;
   createdAt: string;
 }
+export interface AuditEventPage {
+  content: AuditEvent[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}

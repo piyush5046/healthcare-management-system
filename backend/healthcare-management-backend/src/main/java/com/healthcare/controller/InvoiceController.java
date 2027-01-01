@@ -70,10 +70,12 @@ public class InvoiceController {
     }
 
     @GetMapping
-    @Transactional(readOnly = true)
+    @Transactional
     public List<InvoiceResponse> list(Authentication auth) {
         boolean admin = auth.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
         List<Invoice> result = admin ? invoices.findAll() : invoices.findByAppointmentPatientId((Long) auth.getPrincipal());
+        Long actorId = (Long) auth.getPrincipal();
+        result.forEach(invoice -> audit.record(actorId, "INVOICE_READ", "INVOICE", invoice.getId()));
         return result.stream().map(InvoiceResponse::from).toList();
     }
 

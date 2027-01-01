@@ -170,8 +170,9 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 .andExpect(status().isForbidden());
         send(patch("/admin/reviews/" + firstReviewId + "/visibility"), admin, Map.of("hidden", false))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.hidden").value(false));
-        mvc.perform(get("/audit-events").header("Authorization", "Bearer " + admin))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].action").value("DOCTOR_REVIEW_RESTORED"));
+        mvc.perform(get("/audit-events").param("action", "DOCTOR_REVIEW_RESTORED")
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].action").value("DOCTOR_REVIEW_RESTORED"));
     }
 
     @Test
@@ -346,9 +347,11 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         assertEquals(List.of("PROFILE_UPDATED", "PROFILE_READ"),
                 profileEvents.stream().map(event -> event.getAction()).toList());
         assertEquals(patientId, profileEvents.get(1).getActorId());
-        mvc.perform(get("/audit-events").header("Authorization", "Bearer " + admin))
+        mvc.perform(get("/audit-events").param("action", "PROFILE_READ")
+                        .param("resourceId", String.valueOf(patientId))
+                        .header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.action == 'PROFILE_READ')]").isNotEmpty());
+                .andExpect(jsonPath("$.content[0].action").value("PROFILE_READ"));
     }
 
     @Test
@@ -436,12 +439,19 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 .andExpect(jsonPath("$[0].resourceId").value(invoiceId));
         mvc.perform(get("/audit-events").header("Authorization", "Bearer " + patient))
                 .andExpect(status().isForbidden());
-        mvc.perform(get("/audit-events").header("Authorization", "Bearer " + admin))
+        mvc.perform(get("/audit-events").param("action", "INVOICE_MARKED_PAID")
+                        .header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.action == 'INVOICE_MARKED_PAID')]").isNotEmpty())
-                .andExpect(jsonPath("$[?(@.action == 'NOTE_CREATED')]").isNotEmpty())
-                .andExpect(jsonPath("$[?(@.action == 'PRESCRIPTIONS_READ')]").isNotEmpty())
-                .andExpect(jsonPath("$[0].content").doesNotExist());
+                .andExpect(jsonPath("$.content[0].action").value("INVOICE_MARKED_PAID"))
+                .andExpect(jsonPath("$.content[0].content").doesNotExist());
+        mvc.perform(get("/audit-events").param("action", "NOTE_CREATED")
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].action").value("NOTE_CREATED"));
+        mvc.perform(get("/audit-events").param("action", "PRESCRIPTIONS_READ")
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].action").value("PRESCRIPTIONS_READ"));
         Map<String, Object> otherSlot = Map.of("doctorId", doctorId,
                 "startsAt", Instant.ofEpochSecond(nextSlot + 1800).toString());
         long cancelledId = body(send(post("/appointments"), patient, otherSlot).andExpect(status().isCreated()))
@@ -1147,10 +1157,14 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         mvc.perform(get("/doctors/" + doctorId + "/slots").param("date", date.toString())
                         .header("Authorization", "Bearer " + patient))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
-        mvc.perform(get("/audit-events").header("Authorization", "Bearer " + admin))
+        mvc.perform(get("/audit-events").param("action", "TIME_OFF_ADDED")
+                        .header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.action == 'TIME_OFF_ADDED')]").isNotEmpty())
-                .andExpect(jsonPath("$[?(@.action == 'TIME_OFF_REMOVED')]").isNotEmpty());
+                .andExpect(jsonPath("$.content[0].action").value("TIME_OFF_ADDED"));
+        mvc.perform(get("/audit-events").param("action", "TIME_OFF_REMOVED")
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].action").value("TIME_OFF_REMOVED"));
     }
 
     @Test
@@ -1300,8 +1314,11 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         mvc.perform(get("/notifications").header("Authorization", "Bearer " + doctor))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.type == 'APPOINTMENT_RESCHEDULED' && @.resourceId == " + appointment + ")]").isNotEmpty());
-        mvc.perform(get("/audit-events").header("Authorization", "Bearer " + admin))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.action == 'APPOINTMENT_RESCHEDULED')]").isNotEmpty());
+        mvc.perform(get("/audit-events").param("action", "APPOINTMENT_RESCHEDULED")
+                        .param("resourceId", String.valueOf(appointment))
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].action").value("APPOINTMENT_RESCHEDULED"));
         send(post("/appointments"), other, Map.of("doctorId", doctorId, "startsAt", original.toString()))
                 .andExpect(status().isCreated());
         send(patch("/appointments/" + appointment + "/status"), doctor, Map.of("status", "CONFIRMED"))
@@ -1477,9 +1494,15 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].startsAt").value(original.toString()));
         mvc.perform(get("/appointments/" + appointment + "/reschedule-history").header("Authorization", "Bearer " + patient))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
-        mvc.perform(get("/audit-events").header("Authorization", "Bearer " + admin))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.action == 'APPOINTMENT_RESCHEDULED' && @.resourceId == "
-                        + appointment + ")]").isEmpty());
+        mvc.perform(get("/audit-events").param("action", "APPOINTMENT_RESCHEDULED")
+                        .param("resourceId", String.valueOf(appointment))
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content.length()").value(0));
+        mvc.perform(get("/audit-events").param("action", "APPOINTMENT_RESCHEDULE_HISTORY_READ")
+                        .param("resourceId", String.valueOf(appointment))
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].action").value("APPOINTMENT_RESCHEDULE_HISTORY_READ"));
     }
 
     @Test

@@ -31,8 +31,8 @@ incorrect.
   public doctor responses with audited edits and removals.
 - Patient and doctor appointment lists can be filtered by status and local date
   range.
-- Admin-managed demo invoices, in-app notifications and selected audit events,
-  including patient profile and medical-history reads.
+- Admin-managed demo invoices, in-app notifications and searchable audit events,
+  including patient, appointment, medical-history and invoice reads.
 - Role-specific frontend for patients, doctors, and administrators.
 
 All self-registered accounts have the `PATIENT` role. Full medical records,
@@ -406,14 +406,16 @@ API endpoints (base URL `http://localhost:8080/api`):
   A time-off conflict notice identifies the affected appointment and indicates
   that it was not automatically cancelled. Rescheduling and request notices
   link to the appointment's details.
-- `GET /audit-events`: admin only; returns the latest 100 recorded events.
+- `GET /audit-events`: admin only; returns a paginated event feed (25 per page,
+  maximum 100) and accepts optional `actorId`, `action`, `resourceType`,
+  `resourceId`, `from`, and `through` filters. Action and resource-type filters
+  are case-insensitive substring matches; date filters accept ISO-8601 instants.
   The demo records successful registration and login, patient profile and
-  medical history reads and updates, email verification and password updates,
-  doctor creation, appointment changes,
+  medical-history reads and updates, appointment and invoice reads and changes,
   doctor review response changes, note and prescription creation and reads,
-  availability and time-off changes, and invoice creation/payment status
-  changes. Events contain IDs, actions and timestamps, not note text or
-  credentials. Failed attempts and other reads are not recorded; the logs are
+  availability and time-off changes, email verification and password updates.
+  Events contain identifiers, actions and timestamps, not clinical content or
+  credentials. Failed attempts and some other reads are not recorded; logs are
   neither tamper-proof nor a compliance solution.
 
 Run backend tests with `mvn test` from the backend directory. They use an

@@ -33,6 +33,34 @@ import org.springframework.transaction.TransactionStatus;
 
 class AppointmentStatusLockTest {
     @Test
+    void appointmentListRecordsTheActorAndAppointmentForEachSuccessfulRead() {
+        AppointmentRepository appointments = mock(AppointmentRepository.class);
+        AuditService audit = mock(AuditService.class);
+        UserAccount patient = mock(UserAccount.class);
+        Doctor doctor = mock(Doctor.class);
+        Appointment appointment = mock(Appointment.class);
+        when(patient.getId()).thenReturn(1L);
+        when(doctor.getId()).thenReturn(3L);
+        when(appointment.getId()).thenReturn(9L);
+        when(appointment.getPatient()).thenReturn(patient);
+        when(appointment.getDoctor()).thenReturn(doctor);
+        when(appointment.getStartsAt()).thenReturn(Instant.parse("2030-01-01T10:00:00Z"));
+        when(appointment.getStatus()).thenReturn(Appointment.Status.SCHEDULED);
+        when(appointments.findByPatientId(1L)).thenReturn(List.of(appointment));
+        var auth = new UsernamePasswordAuthenticationToken(1L, null,
+                List.of(new SimpleGrantedAuthority("ROLE_PATIENT")));
+        AppointmentService service = new AppointmentService(appointments,
+                mock(AppointmentRescheduleRepository.class), mock(AppointmentRescheduleRequestRepository.class),
+                mock(AppointmentAccess.class), mock(DoctorRepository.class), mock(UserAccountRepository.class),
+                audit, mock(NotificationService.class), mock(AppointmentEmailService.class),
+                mock(AvailabilityService.class), mock(AppointmentWaitlistService.class),
+                mock(PlatformTransactionManager.class));
+
+        assertEquals(1, service.list(auth).size());
+        verify(audit).record(1L, "APPOINTMENT_READ", "APPOINTMENT", 9L);
+    }
+
+    @Test
     void cancellationLocksDoctorBeforeAppointmentForBothParticipants() {
         for (String role : List.of("PATIENT", "DOCTOR")) {
             AppointmentRepository appointments = mock(AppointmentRepository.class);
