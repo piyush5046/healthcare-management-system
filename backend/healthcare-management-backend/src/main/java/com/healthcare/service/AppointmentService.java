@@ -94,6 +94,7 @@ public class AppointmentService {
         UserAccount patient = users.findById(patientId).orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
         Appointment appointment = appointments.save(new Appointment(patient, doctor, startsAt));
         audit.record(patientId, "APPOINTMENT_BOOKED", "APPOINTMENT", appointment.getId());
+        notifications.send(patientId, Notification.Type.APPOINTMENT_BOOKED, appointment.getId());
         notifications.send(doctor.getUser().getId(), Notification.Type.APPOINTMENT_BOOKED, appointment.getId());
         emails.sendBookingConfirmation(patient, appointment.getId(), startsAt);
         emails.sendBookingConfirmation(doctor.getUser(), appointment.getId(), startsAt);
@@ -125,6 +126,7 @@ public class AppointmentService {
             appointment.setStartsAt(startsAt);
             waitlist.notifySlotAvailable(doctorId, previousStartsAt);
             audit.record(patientId, "APPOINTMENT_RESCHEDULED", "APPOINTMENT", id);
+            notifications.send(patientId, Notification.Type.APPOINTMENT_RESCHEDULED, id);
             notifications.send(doctor.getUser().getId(), Notification.Type.APPOINTMENT_RESCHEDULED, id);
             emails.sendRescheduled(doctor.getUser(), id, startsAt);
             return AppointmentResponse.from(appointment);
