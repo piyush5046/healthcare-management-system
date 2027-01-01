@@ -131,15 +131,17 @@ public class AppointmentService {
         });
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<RescheduleHistoryResponse> rescheduleHistory(Long id, Authentication auth) {
         access.forParticipant(id, auth);
+        audit.record((Long) auth.getPrincipal(), "APPOINTMENT_RESCHEDULE_HISTORY_READ", "APPOINTMENT", id);
         return reschedules.findByAppointmentIdOrderByIdDesc(id).stream().map(RescheduleHistoryResponse::from).toList();
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<RescheduleRequestResponse> rescheduleRequests(Long id, Authentication auth) {
         access.forParticipant(id, auth);
+        audit.record((Long) auth.getPrincipal(), "APPOINTMENT_RESCHEDULE_REQUESTS_READ", "APPOINTMENT", id);
         return requests.findByAppointmentIdOrderByIdDesc(id).stream().map(RescheduleRequestResponse::from).toList();
     }
 
@@ -258,7 +260,7 @@ public class AppointmentService {
         }
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<AppointmentResponse> list(Authentication auth) {
         Long userId = (Long) auth.getPrincipal();
         List<Appointment> result;
@@ -269,6 +271,8 @@ public class AppointmentService {
         } else {
             result = appointments.findByPatientId(userId);
         }
+        result.forEach(appointment ->
+                audit.record(userId, "APPOINTMENT_READ", "APPOINTMENT", appointment.getId()));
         return result.stream().map(AppointmentResponse::from).toList();
     }
 

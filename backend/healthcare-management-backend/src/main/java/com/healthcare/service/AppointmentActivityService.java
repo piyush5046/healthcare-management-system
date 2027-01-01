@@ -33,24 +33,27 @@ public class AppointmentActivityService {
 
     private final AppointmentAccess access;
     private final AuditEventRepository auditEvents;
+    private final AuditService audit;
     private final AppointmentRescheduleRepository reschedules;
     private final AppointmentRescheduleRequestRepository requests;
     private final UserAccountRepository users;
 
-    public AppointmentActivityService(AppointmentAccess access, AuditEventRepository auditEvents,
+    public AppointmentActivityService(AppointmentAccess access, AuditEventRepository auditEvents, AuditService audit,
                                       AppointmentRescheduleRepository reschedules,
                                       AppointmentRescheduleRequestRepository requests,
                                       UserAccountRepository users) {
         this.access = access;
         this.auditEvents = auditEvents;
+        this.audit = audit;
         this.reschedules = reschedules;
         this.requests = requests;
         this.users = users;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<ActivityResponse> list(Long appointmentId, Authentication auth) {
         access.forParticipant(appointmentId, auth);
+        audit.record((Long) auth.getPrincipal(), "APPOINTMENT_ACTIVITY_READ", "APPOINTMENT", appointmentId);
         List<AuditEvent> appointmentEvents = auditEvents.findByResourceTypeAndResourceIdOrderByIdAsc(
                 "APPOINTMENT", appointmentId).stream()
                 .filter(event -> APPOINTMENT_ACTIONS.contains(event.getAction()))
