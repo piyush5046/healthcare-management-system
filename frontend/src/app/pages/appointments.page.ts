@@ -5,17 +5,17 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
-import { formatLocalSlot, localDate, localSlots, localTimeZone } from '../core/appointment-slots';
+import { dateInTimezone, formatLocalSlot, localDate, localSlots, localTimeZone } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
 import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, Note, Prescription, RescheduleHistory, RescheduleRequest } from '../core/models';
 
 @Component({
   imports: [CommonModule, FormsModule],
   template: `
-    <div class="page-heading"><div><div class="eyebrow">YOUR VISITS</div><h1>Appointments</h1><p>Visit times use your device time zone: {{ localTimeZone() }}.</p></div><span class="count-pill">{{ visibleAppointments().length }} of {{ appointments().length }} appointments</span></div>
+    <div class="page-heading"><div><div class="eyebrow">YOUR VISITS</div><h1>Appointments</h1><p>{{ auth.account()?.role === 'DOCTOR' && viewMode === 'calendar' ? 'Calendar times use your doctor time zone: ' + calendarTimezone() + '.' : 'Visit times use your device time zone: ' + localTimeZone() + '.' }}</p></div><span class="count-pill">{{ displayedCount() }} of {{ appointments().length }} appointments</span></div>
     @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
     @if (success()) { <div class="notice success" role="status">{{ success() }}</div> }
-    <div class="appointment-layout"><section class="card"><div class="card-header"><div><div class="eyebrow">SCHEDULE</div><h2>All appointments</h2></div><button class="button subtle" type="button" (click)="load()" [disabled]="loading()">Refresh</button></div>
+    <div class="appointment-layout"><section class="card"><div class="card-header"><div><div class="eyebrow">SCHEDULE</div><h2>All appointments</h2></div><div class="actions"><button class="button subtle" type="button" (click)="load()" [disabled]="loading()">Refresh</button>@if (auth.account()?.role === 'DOCTOR') { <button class="button subtle" type="button" (click)="setViewMode('list')" [attr.aria-pressed]="viewMode === 'list'">List</button><button class="button subtle" type="button" (click)="setViewMode('calendar')" [attr.aria-pressed]="viewMode === 'calendar'">Calendar</button> }</div></div>
       <div class="form-grid">
         <label>Status
           <select name="appointmentStatusFilter" [(ngModel)]="statusFilter">
@@ -27,14 +27,33 @@ import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, Note, Pres
             <option value="NO_SHOW">No-show</option>
           </select>
         </label>
-        <label>From date ({{ localTimeZone() }})<input name="appointmentFromDate" type="date" [(ngModel)]="fromDate"></label>
-        <label>Through date ({{ localTimeZone() }})<input name="appointmentThroughDate" type="date" [(ngModel)]="throughDate"></label>
+        @if (viewMode === 'list' || auth.account()?.role !== 'DOCTOR') { <label>From date ({{ localTimeZone() }})<input name="appointmentFromDate" type="date" [(ngModel)]="fromDate"></label>
+        <label>Through date ({{ localTimeZone() }})<input name="appointmentThroughDate" type="date" [(ngModel)]="throughDate"></label> }
         <div class="actions"><button class="button subtle" type="button" (click)="clearFilters()" [disabled]="!hasFilters()">Clear filters</button></div>
       </div>
       @if (invalidDateRange()) { <p class="notice error" role="alert">The start date must be on or before the end date.</p> }
-      @if (loading()) { <div class="loading">Loading appointments…</div> } @else if (appointments().length === 0) { <div class="empty"><span class="empty-icon">▦</span><strong>No appointments yet</strong><p>Appointments will appear here when they’re booked.</p></div> }
+      @if (loading()) { <div class="loading">Loading appointments…</div> }
+      @else if (viewMode === 'calendar' && auth.account()?.role === 'DOCTOR') {
+        <div class="calendar-toolbar"><button class="button subtle" type="button" (click)="shiftCalendar(-1)">Previous</button><button class="button subtle" type="button" (click)="goToToday()">Today</button><strong>{{ calendarHeading() }}</strong><button class="button subtle" type="button" (click)="shiftCalendar(1)">Next</button><button class="button subtle" type="button" (click)="calendarMode = calendarMode === 'week' ? 'day' : 'week'">{{ calendarMode === 'week' ? 'Day view' : 'Week view' }}</button></div>
+        <div class="calendar-grid" [class.day-view]="calendarMode === 'day'">
+          @for (date of calendarDates(); track date) {
+            <section class="calendar-day" [class.today]="date === todayInDoctorTimezone()">
+              <h3>{{ calendarDateLabel(date) }}</h3>
+              @if (calendarAppointments(date).length === 0) { <p class="muted calendar-empty">No appointments</p> }
+              @for (appointment of calendarAppointments(date); track appointment.id) {
+                <button type="button" [ngClass]="'calendar-event ' + appointment.status.toLowerCase()" (click)="open(appointment)" [attr.aria-label]="calendarEventLabel(appointment)">
+                  <span class="calendar-event-time">{{ formatLocalSlot(appointment.startsAt, calendarTimezone()) }}</span>
+                  <strong>Patient #{{ appointment.patientId }}</strong>
+                  <span class="badge" [class]="appointment.status.toLowerCase()">{{ appointment.status === 'NO_SHOW' ? 'No-show' : appointment.status }}</span>
+                </button>
+              }
+            </section>
+          }
+        </div>
+        @if (calendarDates().every(date => calendarAppointments(date).length === 0)) { <p class="muted">No appointments match this calendar period and status filter.</p> }
+      } @else if (appointments().length === 0) { <div class="empty"><span class="empty-icon">▦</span><strong>No appointments yet</strong><p>Appointments will appear here when they’re booked.</p></div> }
       @else if (visibleAppointments().length === 0) { <div class="empty"><strong>No matching appointments</strong><p>Try changing or clearing the status and date filters.</p></div> }
-      @for (appointment of visibleAppointments(); track appointment.id) {
+      @else { @for (appointment of visibleAppointments(); track appointment.id) {
         <div class="appointment-row" [class.selected]="selected()?.id === appointment.id">
           <div class="appointment-title"><div class="list-avatar">✚</div><div class="row-main"><strong>{{ doctorName(appointment.doctorId) }}</strong><small>Appointment #{{ appointment.id }} · Patient #{{ appointment.patientId }}</small></div><span class="badge" [class]="appointment.status.toLowerCase()">{{ appointment.status }}</span></div>
           <div class="appointment-meta">{{ formatLocalSlot(appointment.startsAt) }}</div>
@@ -47,7 +66,7 @@ import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, Note, Pres
             @if (auth.account()?.role !== 'ADMIN' && (appointment.status === 'SCHEDULED' || appointment.status === 'CONFIRMED')) { <button type="button" class="button subtle danger-text" (click)="changeStatus(appointment, 'CANCELLED')" [disabled]="busy()">Cancel visit</button> }
           </div>
         </div>
-      }
+      } }
     </section>
     @if (rescheduling(); as appointment) {
       <section class="card"><div class="card-header"><div><div class="eyebrow">APPOINTMENT #{{ appointment.id }}</div><h2>{{ appointment.status === 'CONFIRMED' ? 'Request a new time' : 'Reschedule visit' }}</h2></div><button class="button subtle" type="button" (click)="closeReschedule()" [disabled]="busy()">Close</button></div>
@@ -129,6 +148,9 @@ export class AppointmentsPage implements OnInit {
   protected statusFilter: AppointmentStatus | '' = '';
   protected fromDate = '';
   protected throughDate = '';
+  protected viewMode: 'list' | 'calendar' = 'list';
+  protected calendarMode: 'day' | 'week' = 'week';
+  protected calendarDate = '';
   protected readonly doctors = signal<Doctor[]>([]);
   protected readonly selected = signal<Appointment | null>(null);
   protected readonly rescheduling = signal<Appointment | null>(null);
@@ -188,6 +210,11 @@ export class AppointmentsPage implements OnInit {
         && (!this.throughDate || date <= this.throughDate);
     });
   }
+  protected displayedCount(): number {
+    return this.viewMode === 'calendar' && this.auth.account()?.role === 'DOCTOR'
+      ? this.calendarDates().reduce((count, date) => count + this.calendarAppointments(date).length, 0)
+      : this.visibleAppointments().length;
+  }
   protected invalidDateRange(): boolean {
     return Boolean(this.fromDate && this.throughDate && this.fromDate > this.throughDate);
   }
@@ -198,6 +225,62 @@ export class AppointmentsPage implements OnInit {
     this.statusFilter = '';
     this.fromDate = '';
     this.throughDate = '';
+  }
+  protected setViewMode(mode: 'list' | 'calendar'): void {
+    this.viewMode = mode;
+    if (mode === 'calendar' && !this.calendarDate) this.calendarDate = this.todayInDoctorTimezone();
+  }
+  protected calendarTimezone(): string {
+    const doctorId = this.auth.account()?.role === 'DOCTOR'
+      ? this.auth.account()?.id
+      : this.appointments()[0]?.doctorId;
+    return this.doctors().find(doctor => doctor.id === doctorId)?.timezone ?? localTimeZone();
+  }
+  protected todayInDoctorTimezone(): string {
+    return dateInTimezone(new Date(), this.calendarTimezone());
+  }
+  protected calendarDates(): string[] {
+    const anchor = this.calendarDate || this.todayInDoctorTimezone();
+    const [year, month, day] = anchor.split('-').map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (this.calendarMode === 'week') {
+      const mondayOffset = (date.getUTCDay() + 6) % 7;
+      date.setUTCDate(date.getUTCDate() - mondayOffset);
+    }
+    const count = this.calendarMode === 'week' ? 7 : 1;
+    return Array.from({ length: count }, (_, index) => {
+      const current = new Date(date);
+      current.setUTCDate(current.getUTCDate() + index);
+      return current.toISOString().slice(0, 10);
+    });
+  }
+  protected calendarAppointments(date: string): Appointment[] {
+    return this.appointments()
+      .filter(appointment => dateInTimezone(new Date(appointment.startsAt), this.calendarTimezone()) === date
+        && (!this.statusFilter || appointment.status === this.statusFilter))
+      .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  }
+  protected calendarDateLabel(date: string): string {
+    const [year, month, day] = date.split('-').map(Number);
+    return new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
+      .format(new Date(Date.UTC(year, month - 1, day, 12)));
+  }
+  protected calendarHeading(): string {
+    const dates = this.calendarDates();
+    return dates.length === 1 ? this.calendarDateLabel(dates[0])
+      : `${this.calendarDateLabel(dates[0])} – ${this.calendarDateLabel(dates[dates.length - 1])}`;
+  }
+  protected shiftCalendar(direction: number): void {
+    const [year, month, day] = (this.calendarDate || this.todayInDoctorTimezone()).split('-').map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    date.setUTCDate(date.getUTCDate() + direction * (this.calendarMode === 'week' ? 7 : 1));
+    this.calendarDate = date.toISOString().slice(0, 10);
+  }
+  protected goToToday(): void {
+    this.calendarDate = this.todayInDoctorTimezone();
+  }
+  protected calendarEventLabel(appointment: Appointment): string {
+    return `${formatLocalSlot(appointment.startsAt, this.calendarTimezone())}; patient ${appointment.patientId}; ${appointment.status}. Open details.`;
   }
   protected close(): void {
     this.detailsRequest++;
