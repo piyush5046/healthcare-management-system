@@ -172,6 +172,10 @@ describe('appointment rescheduling', () => {
         id: 10, actorId: 2, actorRole: 'PATIENT', previousStartsAt: original.startsAt,
         newStartsAt: target, changedAt: '2027-01-01T10:00:00Z',
       }]);
+      if (path.endsWith('/activity')) return of([{
+        id: 'reschedule-10', action: 'APPOINTMENT_RESCHEDULED', actorId: 2, actorRole: 'PATIENT',
+        previousStartsAt: original.startsAt, newStartsAt: target, createdAt: '2027-01-01T10:00:00Z',
+      }]);
       return of([]);
     });
     const fixture = TestBed.createComponent(AppointmentsPage);
@@ -190,6 +194,9 @@ describe('appointment rescheduling', () => {
     expect(root.textContent).toContain('Rescheduling history');
     expect(root.textContent).toContain(`From ${formatLocalSlot(original.startsAt)}`);
     expect(root.textContent).toContain(`To ${formatLocalSlot(target)}`);
+    expect(api.get).toHaveBeenCalledWith('/appointments/1/activity');
+    expect(root.textContent).toContain('Appointment activity');
+    expect(root.textContent).toContain('Appointment rescheduled');
     expect(root.textContent).toContain('Notes');
     Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Refresh history')!.click();
     await fixture.whenStable();

@@ -6,4 +6,5 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface AppointmentRescheduleRepository extends JpaRepository<AppointmentReschedule, Long> {
     List<AppointmentReschedule> findByAppointmentIdOrderByIdDesc(Long appointmentId);
+    List<AppointmentReschedule> findByAppointmentIdOrderByIdAsc(Long appointmentId);
 }

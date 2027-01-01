@@ -448,6 +448,60 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
+    void appointmentActivityShowsWorkflowEventsOnlyToParticipants() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("activity-patient@example.com");
+        register("activity-outsider@example.com");
+        String patient = login("activity-patient@example.com", "patient-password-123");
+        String outsider = login("activity-outsider@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "activity-doctor@example.com", "password", "doctor-password-123",
+                "name", "Activity Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("activity-doctor@example.com", "doctor-password-123");
+        allowAllWeek(doctor);
+        Instant firstSlot = LocalDate.now(ZoneId.of("UTC")).plusDays(3).atTime(10, 0)
+                .atZone(ZoneId.of("UTC")).toInstant();
+        Instant movedSlot = firstSlot.plusSeconds(3600);
+        Instant proposedSlot = firstSlot.plusSeconds(7200);
+        long appointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", firstSlot.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(patch("/appointments/" + appointmentId + "/reschedule"), patient,
+                Map.of("startsAt", movedSlot.toString())).andExpect(status().isOk());
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        long requestId = body(send(post("/appointments/" + appointmentId + "/reschedule-requests"), patient,
+                Map.of("startsAt", proposedSlot.toString())).andExpect(status().isCreated())).get("id").asLong();
+        send(post("/appointments/" + appointmentId + "/reschedule-requests/" + requestId + "/decline"), doctor,
+                Map.of()).andExpect(status().isOk());
+        send(patch("/appointments/" + appointmentId + "/status"), patient, Map.of("status", "CANCELLED"))
+                .andExpect(status().isOk());
+
+        JsonNode timeline = body(mvc.perform(get("/appointments/" + appointmentId + "/activity")
+                        .header("Authorization", "Bearer " + patient)).andExpect(status().isOk()));
+        assertEquals(6, timeline.size());
+        assertEquals("APPOINTMENT_BOOKED", timeline.get(0).get("action").asText());
+        assertEquals("PATIENT", timeline.get(0).get("actorRole").asText());
+        assertEquals("APPOINTMENT_RESCHEDULED", timeline.get(1).get("action").asText());
+        assertEquals(firstSlot.toString(), timeline.get(1).get("previousStartsAt").asText());
+        assertEquals(movedSlot.toString(), timeline.get(1).get("newStartsAt").asText());
+        assertEquals("APPOINTMENT_CONFIRMED", timeline.get(2).get("action").asText());
+        assertEquals("RESCHEDULE_REQUESTED", timeline.get(3).get("action").asText());
+        assertEquals("PATIENT", timeline.get(3).get("actorRole").asText());
+        assertEquals("RESCHEDULE_REQUEST_DECLINED", timeline.get(4).get("action").asText());
+        assertEquals("DOCTOR", timeline.get(4).get("actorRole").asText());
+        assertEquals("APPOINTMENT_CANCELLED", timeline.get(5).get("action").asText());
+        mvc.perform(get("/appointments/" + appointmentId + "/activity")
+                        .header("Authorization", "Bearer " + doctor)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(6));
+        mvc.perform(get("/appointments/" + appointmentId + "/activity")
+                        .header("Authorization", "Bearer " + outsider)).andExpect(status().isNotFound());
+        mvc.perform(get("/appointments/" + appointmentId + "/activity")
+                        .header("Authorization", "Bearer " + admin)).andExpect(status().isForbidden());
+    }
+
+    @Test
     void reschedulingNotifiesWaitlistForTheReleasedSlot() throws Exception {
         String admin = login("admin@example.com", "admin-password-123");
         register("waitlist-reschedule-owner@example.com");

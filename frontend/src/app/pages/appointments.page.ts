@@ -7,7 +7,7 @@ import { firstValueFrom, forkJoin } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { formatLocalSlot, localDate, localSlots, localTimeZone } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
-import { Appointment, AppointmentStatus, Doctor, Note, Prescription, RescheduleHistory, RescheduleRequest } from '../core/models';
+import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, Note, Prescription, RescheduleHistory, RescheduleRequest } from '../core/models';
 
 @Component({
   imports: [CommonModule, FormsModule],
@@ -66,6 +66,21 @@ import { Appointment, AppointmentStatus, Doctor, Note, Prescription, RescheduleH
           @if (auth.account()?.role === 'PATIENT' && appointment.status === 'CONFIRMED' && !hasPendingRequest()) { <button class="button secondary" type="button" (click)="startReschedule(appointment)" [disabled]="busy()">Request a new time</button> }
         }
       </div>
+      <div class="detail-section"><h3>Appointment activity</h3>
+        @if (activityLoading()) { <div class="loading">Loading activity…</div> }
+        @else if (activityError()) { <p class="notice error" role="alert">{{ activityError() }}</p><button class="button secondary" type="button" (click)="loadActivity(appointment.id)">Retry loading activity</button> }
+        @else {
+          <button class="button subtle" type="button" (click)="loadActivity(appointment.id)">Refresh activity</button>
+          @if (activity().length === 0) { <p class="muted">No appointment activity recorded yet.</p> }
+          @for (event of activity(); track event.id) {
+            <div class="detail-item">
+              <strong>{{ activityLabel(event.action) }}</strong>
+              @if (event.previousStartsAt && event.newStartsAt) { <p>From {{ formatLocalSlot(event.previousStartsAt) }}<br>To {{ formatLocalSlot(event.newStartsAt) }}</p> }
+              <small>{{ event.actorRole | titlecase }} #{{ event.actorId }} · {{ event.createdAt | date:'medium' }}</small>
+            </div>
+          }
+        }
+      </div>
       <div class="detail-section"><h3>Rescheduling history</h3>
         @if (historyLoading()) { <div class="loading">Loading history…</div> }
         @else if (historyError()) { <p class="notice error" role="alert">{{ historyError() }}</p><button class="button secondary" type="button" (click)="loadHistory(appointment.id)">Retry loading history</button> }
@@ -102,6 +117,9 @@ export class AppointmentsPage implements OnInit {
   protected readonly notes = signal<Note[]>([]);
   protected readonly prescriptions = signal<Prescription[]>([]);
   protected readonly history = signal<RescheduleHistory[]>([]);
+  protected readonly activity = signal<AppointmentActivity[]>([]);
+  protected readonly activityLoading = signal(false);
+  protected readonly activityError = signal('');
   protected readonly historyLoading = signal(false);
   protected readonly historyError = signal('');
   protected readonly requests = signal<RescheduleRequest[]>([]);
@@ -118,6 +136,7 @@ export class AppointmentsPage implements OnInit {
   private slotRequest = 0;
   private detailsRequest = 0;
   private historyRequest = 0;
+  private activityRequest = 0;
   private requestsRequest = 0;
   protected rescheduleDate = '';
   protected rescheduleStartsAt = '';
@@ -142,11 +161,13 @@ export class AppointmentsPage implements OnInit {
   protected close(): void {
     this.detailsRequest++;
     this.historyRequest++;
+    this.activityRequest++;
     this.requestsRequest++;
     this.selected.set(null);
     this.detailsReady.set(false);
     this.detailsLoading.set(false);
     this.historyLoading.set(false);
+    this.activityLoading.set(false);
     this.requestsLoading.set(false);
     this.note = '';
     this.prescription = { medication: '', dosage: '', instructions: '' };
@@ -184,6 +205,7 @@ export class AppointmentsPage implements OnInit {
     this.note = '';
     this.prescription = { medication: '', dosage: '', instructions: '' };
     void this.loadHistory(appointment.id);
+    void this.loadActivity(appointment.id);
     void this.loadRequests(appointment.id);
     try {
       const data = await firstValueFrom(forkJoin({
@@ -213,6 +235,37 @@ export class AppointmentsPage implements OnInit {
       if (request === this.historyRequest) this.historyError.set(errorMessage(error));
     } finally {
       if (request === this.historyRequest) this.historyLoading.set(false);
+    }
+  }
+  protected activityLabel(action: string): string {
+    const labels: Record<string, string> = {
+      APPOINTMENT_BOOKED: 'Appointment booked',
+      APPOINTMENT_CONFIRMED: 'Appointment confirmed',
+      APPOINTMENT_CANCELLED: 'Appointment cancelled',
+      APPOINTMENT_COMPLETED: 'Appointment completed',
+      APPOINTMENT_RESCHEDULED: 'Appointment rescheduled',
+      RESCHEDULE_REQUESTED: 'Reschedule requested',
+      RESCHEDULE_REQUEST_ACCEPTED: 'Reschedule request accepted',
+      RESCHEDULE_REQUEST_DECLINED: 'Reschedule request declined',
+      RESCHEDULE_REQUEST_WITHDRAWN: 'Reschedule request withdrawn',
+      RESCHEDULE_REQUEST_CLOSED: 'Reschedule request closed',
+    };
+    return labels[action] ?? action;
+  }
+  protected async loadActivity(appointmentId: number): Promise<void> {
+    const request = ++this.activityRequest;
+    this.activity.set([]);
+    this.activityError.set('');
+    this.activityLoading.set(true);
+    try {
+      const activity = await firstValueFrom(
+        this.api.get<AppointmentActivity[]>(`/appointments/${appointmentId}/activity`),
+      );
+      if (request === this.activityRequest) this.activity.set(activity);
+    } catch (error: unknown) {
+      if (request === this.activityRequest) this.activityError.set(errorMessage(error));
+    } finally {
+      if (request === this.activityRequest) this.activityLoading.set(false);
     }
   }
   protected hasPendingRequest(): boolean { return this.requests().some(request => request.status === 'PENDING'); }
