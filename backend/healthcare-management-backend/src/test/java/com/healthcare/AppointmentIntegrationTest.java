@@ -19,6 +19,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.healthcare.entity.UserAccount;
 import com.healthcare.entity.Notification;
 import com.healthcare.repository.NotificationRepository;
+import com.healthcare.repository.AuditEventRepository;
 import com.healthcare.repository.UserAccountRepository;
 import com.healthcare.service.AppointmentService;
 import com.healthcare.service.AppointmentReminderService;
@@ -64,6 +65,7 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     @Autowired ObjectMapper json;
     @Autowired UserAccountRepository users;
     @Autowired NotificationRepository notifications;
+    @Autowired AuditEventRepository auditEvents;
     @Autowired PasswordEncoder passwords;
     @Autowired JdbcTemplate jdbc;
     @Autowired AppointmentService appointmentService;
@@ -164,6 +166,90 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.hidden").value(false));
         mvc.perform(get("/audit-events").header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].action").value("DOCTOR_REVIEW_RESTORED"));
+    }
+
+    @Test
+    void doctorsCanRespondOnlyToTheirVisibleReviewsAndPatientsSeePublicResponses() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("response-patient@example.com");
+        String patient = login("response-patient@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "response-doctor@example.com", "password", "response-doctor-password-123",
+                "name", "Response Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        long otherDoctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "other-response-doctor@example.com", "password", "other-doctor-password-123",
+                "name", "Other Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("response-doctor@example.com", "response-doctor-password-123");
+        String otherDoctor = login("other-response-doctor@example.com", "other-doctor-password-123");
+        allowAllWeek(doctor);
+
+        Instant startsAt = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        long appointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "COMPLETED"))
+                .andExpect(status().isOk());
+        long reviewId = body(send(post("/appointments/" + appointmentId + "/review"), patient,
+                Map.of("rating", 5, "comment", "Helpful care")).andExpect(status().isCreated())).get("id").asLong();
+
+        mvc.perform(get("/doctors/" + doctorId + "/reviews").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].comment").value("Helpful care"))
+                .andExpect(jsonPath("$[0].doctorResponse").doesNotExist())
+                .andExpect(jsonPath("$[0].patientId").doesNotExist());
+        mvc.perform(get("/doctor/reviews").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/doctor/reviews").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(reviewId));
+        send(put("/doctor/reviews/" + reviewId + "/response"), patient, Map.of("response", "Thank you"))
+                .andExpect(status().isForbidden());
+        send(put("/doctor/reviews/" + reviewId + "/response"), otherDoctor, Map.of("response", "Thank you"))
+                .andExpect(status().isNotFound());
+        send(put("/doctor/reviews/" + reviewId + "/response"), doctor, Map.of("response", "  "))
+                .andExpect(status().isBadRequest());
+        send(put("/doctor/reviews/" + reviewId + "/response"), doctor, Map.of("response", "x".repeat(1001)))
+                .andExpect(status().isBadRequest());
+        send(put("/doctor/reviews/" + reviewId + "/response"), doctor, Map.of("response", "  Thank you for sharing.  "))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.doctorResponse").value("Thank you for sharing."));
+        send(put("/doctor/reviews/" + reviewId + "/response"), doctor, Map.of("response", "We appreciate your feedback."))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.doctorResponse").value("We appreciate your feedback."));
+        mvc.perform(get("/doctors/" + otherDoctorId + "/reviews").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        mvc.perform(get("/doctors/" + doctorId + "/reviews").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].doctorResponse").value("We appreciate your feedback."))
+                .andExpect(jsonPath("$[0].doctorResponseAt").isNotEmpty());
+
+        send(delete("/doctor/reviews/" + reviewId + "/response"), otherDoctor, Map.of())
+                .andExpect(status().isNotFound());
+        send(delete("/doctor/reviews/" + reviewId + "/response"), patient, Map.of()).andExpect(status().isForbidden());
+        send(delete("/doctor/reviews/" + reviewId + "/response"), doctor, Map.of()).andExpect(status().isNoContent());
+        send(put("/doctor/reviews/" + reviewId + "/response"), doctor, Map.of("response", "Thank you again."))
+                .andExpect(status().isOk());
+        send(patch("/admin/reviews/" + reviewId + "/visibility"), admin, Map.of("hidden", true))
+                .andExpect(status().isOk());
+        send(put("/doctor/reviews/" + reviewId + "/response"), doctor, Map.of("response", "Hidden response"))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/doctors/" + doctorId + "/reviews").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        mvc.perform(get("/doctor/reviews").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].hidden").value(true));
+        send(patch("/admin/reviews/" + reviewId + "/visibility"), admin, Map.of("hidden", false))
+                .andExpect(status().isOk());
+        mvc.perform(get("/doctors/" + doctorId + "/reviews").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].doctorResponse").value("Thank you again."));
+        send(delete("/doctor/reviews/" + reviewId + "/response"), doctor, Map.of()).andExpect(status().isNoContent());
+
+        List<String> responseActions = auditEvents.findByResourceTypeAndResourceIdOrderByIdAsc(
+                        "DOCTOR_REVIEW", reviewId).stream().map(event -> event.getAction())
+                .filter(action -> action.startsWith("DOCTOR_REVIEW_RESPONSE_")).toList();
+        assertEquals(List.of("DOCTOR_REVIEW_RESPONSE_ADDED", "DOCTOR_REVIEW_RESPONSE_UPDATED",
+                "DOCTOR_REVIEW_RESPONSE_REMOVED", "DOCTOR_REVIEW_RESPONSE_ADDED",
+                "DOCTOR_REVIEW_RESPONSE_REMOVED"), responseActions);
     }
 
     @Test

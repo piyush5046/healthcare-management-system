@@ -22,6 +22,8 @@ incorrect.
   24 hours and 1 hour before a scheduled or confirmed visit.
 - Patient waitlists for occupied appointment slots, with sequential 15-minute
   booking offers when cancellation or rescheduling opens a slot.
+- Verified patient reviews for completed appointments, admin moderation, and
+  public doctor responses with audited edits and removals.
 - Patient and doctor appointment lists can be filtered by status and local date
   range.
 - Admin-managed demo invoices, in-app notifications and selected audit events.
@@ -192,6 +194,17 @@ API endpoints (base URL `http://localhost:8080/api`):
   `{"email":"doctor@example.com","password":"a-long-password","name":"Demo Doctor","specialization":"General"}`.
 - `GET /doctors`: authenticated doctor directory. Each doctor includes a
   `timezone` IANA time-zone ID.
+- `GET /doctors/{id}/reviews`: authenticated users can list the doctor's latest
+  visible verified reviews and any public doctor responses. Patient identities
+  are not included.
+- `GET /doctor/reviews`: doctor only; lists the signed-in doctor's latest 100
+  reviews, including hidden status.
+- `PUT /doctor/reviews/{id}/response`: assigned doctor only; adds or edits a
+  public response using `{"response":"Thank you for sharing your feedback."}`.
+  Responses are limited to 1000 characters; hidden reviews cannot be answered.
+- `DELETE /doctor/reviews/{id}/response`: assigned doctor only; removes an
+  existing response. Additions, edits and removals are recorded in the audit
+  events.
 - `GET /doctors/me/availability`: the signed-in doctor's recurring schedule
   and time zone, for example `{"timezone":"America/New_York","windows":[]}`.
 - `PUT /doctors/me/availability`: doctor only; replaces the entire weekly
@@ -243,6 +256,11 @@ API endpoints (base URL `http://localhost:8080/api`):
   with no availability and must set their schedules before new bookings.
 - `GET /appointments`: patients see their own, doctors see theirs, and admins
   see all.
+- `GET /appointments/{id}/review`: patient only; returns that patient's review
+  and any doctor response, or no content if no review exists.
+- `POST /appointments/{id}/review`: patient only; submits one 1-to-5-star
+  verified review after the appointment is completed. An optional comment may
+  contain up to 1000 characters.
 - `PATCH /appointments/{id}/reschedule`: patient only, for an owned `SCHEDULED`
   appointment; body `{"startsAt":"2030-01-01T10:00:00Z"}`. The new slot must
   satisfy the same availability and future-time requirements as booking. A
@@ -303,9 +321,10 @@ API endpoints (base URL `http://localhost:8080/api`):
 - `GET /notifications`: returns the latest 100 in-app notifications for the
   current user. `PATCH /notifications/{id}/read` marks an owned notification
   as read. Appointment-related notifications use the appointment ID as
-  `resourceId`; invoice notifications use the invoice ID. Other than opted-in
-  reminder emails, there is no email or SMS delivery. In-app reminder notices
-  link to the appointment.
+  `resourceId`; invoice notifications use the invoice ID. Booking confirmations
+  and appointment changes are emailed to the relevant participants. Reminder
+  emails are opt-in; there is no SMS delivery. In-app reminder notices link to
+  the appointment.
 - `GET /notification-preferences`: returns the signed-in user's reminder
   delivery settings. `PUT /notification-preferences` replaces all settings;
   for example
@@ -317,8 +336,9 @@ API endpoints (base URL `http://localhost:8080/api`):
   link to the appointment's details.
 - `GET /audit-events`: admin only; returns the latest 100 recorded events.
   The demo records successful registration and login, patient profile updates,
-  doctor creation, appointment changes, note and prescription creation and
-  reads, availability and time-off changes, and invoice creation/payment status changes. Events contain IDs,
+  doctor creation, appointment changes, doctor review response changes, note
+  and prescription creation and reads, availability and time-off changes, and
+  invoice creation/payment status changes. Events contain IDs,
   actions and timestamps, not note text or credentials. Failed attempts and
   other reads are not recorded; the logs are neither tamper-proof nor a
   compliance solution.
