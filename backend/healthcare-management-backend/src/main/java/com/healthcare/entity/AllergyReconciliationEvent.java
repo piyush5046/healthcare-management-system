@@ -12,6 +12,8 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "allergy_reconciliation_events")
@@ -32,6 +34,7 @@ public class AllergyReconciliationEvent {
     private Doctor doctor;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "report_type", nullable = false, length = 12, updatable = false)
     private ReportType reportType;
 
@@ -48,6 +51,7 @@ public class AllergyReconciliationEvent {
     private Instant reportedAt;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "clinician_decision", length = 20)
     private ClinicianDecision clinicianDecision;
 
