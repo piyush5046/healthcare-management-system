@@ -53,7 +53,7 @@ public class UserAccount {
         this.email = email;
         this.passwordHash = passwordHash;
         this.role = role.name();
-        this.emailVerified = role != Role.PATIENT;
+        this.emailVerified = role == Role.ADMIN;
     }
 
     public Long getId() {

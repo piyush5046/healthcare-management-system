@@ -10,7 +10,7 @@ import { PatientTimelinePage } from './patient-timeline.page';
 
 describe('patient health timeline page', () => {
   const api = { get: vi.fn(), post: vi.fn() };
-  const auth = { account: signal<Account | null>({ id: 2, email: 'patient@example.test', role: 'PATIENT' }) };
+  const auth = { account: signal<Account | null>({ id: 2, email: 'patient@example.test', role: 'PATIENT', emailVerified: true }) };
   let originalCreateObjectUrl: PropertyDescriptor | undefined;
   let originalRevokeObjectUrl: PropertyDescriptor | undefined;
   const entries: PatientTimelineEntry[] = [
@@ -31,7 +31,7 @@ describe('patient health timeline page', () => {
     originalRevokeObjectUrl = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
     api.get.mockReset().mockReturnValue(of(entries));
     api.post.mockReset().mockReturnValue(of(entries));
-    auth.account.set({ id: 2, email: 'patient@example.test', role: 'PATIENT' });
+    auth.account.set({ id: 2, email: 'patient@example.test', role: 'PATIENT', emailVerified: true });
     TestBed.configureTestingModule({
       imports: [PatientTimelinePage],
       providers: [
@@ -81,7 +81,7 @@ describe('patient health timeline page', () => {
   });
 
   it('uses the shared-patient endpoint for a clinician', async () => {
-    auth.account.set({ id: 3, email: 'doctor@example.test', role: 'DOCTOR' });
+    auth.account.set({ id: 3, email: 'doctor@example.test', role: 'DOCTOR', emailVerified: true });
     const fixture = TestBed.createComponent(PatientTimelinePage);
     fixture.detectChanges();
     await fixture.whenStable();

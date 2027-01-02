@@ -27,7 +27,7 @@ describe('demo authentication', () => {
     const me = http.expectOne('/api/auth/me');
     expect(me.request.headers.get('Authorization')).toBe('Bearer demo-token');
     expect(auth.token()).toBeNull();
-    me.flush({ id: 1, email: 'demo@example.test', role: 'PATIENT' });
+    me.flush({ id: 1, email: 'demo@example.test', role: 'PATIENT', emailVerified: true });
     await pending;
   }
 
@@ -123,6 +123,16 @@ describe('demo authentication', () => {
     expect(completion.request.headers.has('Authorization')).toBe(false);
     completion.flush(null);
     await verification;
+  });
+
+  it('refreshes the signed-in account verification status', async () => {
+    await signIn();
+    const pending = auth.reloadAccount();
+    const request = http.expectOne('/api/auth/me');
+    expect(request.request.headers.get('Authorization')).toBe('Bearer demo-token');
+    request.flush({ id: 1, email: 'demo@example.test', role: 'PATIENT', emailVerified: false });
+    await pending;
+    expect(auth.account()?.emailVerified).toBe(false);
   });
 
   it('renews an expired access token and retries the API request once', async () => {

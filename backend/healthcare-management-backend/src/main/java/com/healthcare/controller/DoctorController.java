@@ -6,6 +6,7 @@ import com.healthcare.repository.DoctorRepository;
 import com.healthcare.repository.DoctorReviewRepository;
 import com.healthcare.service.AccountService;
 import com.healthcare.service.AuditService;
+import com.healthcare.service.EmailVerificationService;
 import com.healthcare.service.AvailabilityService;
 import jakarta.transaction.Transactional;
 import jakarta.validation.Valid;
@@ -29,14 +30,17 @@ import org.springframework.web.server.ResponseStatusException;
 public class DoctorController {
     private final DoctorRepository doctors;
     private final AccountService accounts;
+    private final EmailVerificationService emailVerifications;
     private final AuditService audit;
     private final AvailabilityService availability;
     private final DoctorReviewRepository reviews;
 
-    public DoctorController(DoctorRepository doctors, AccountService accounts, AuditService audit,
+    public DoctorController(DoctorRepository doctors, AccountService accounts, EmailVerificationService emailVerifications,
+                            AuditService audit,
                             AvailabilityService availability, DoctorReviewRepository reviews) {
         this.doctors = doctors;
         this.accounts = accounts;
+        this.emailVerifications = emailVerifications;
         this.audit = audit;
         this.availability = availability;
         this.reviews = reviews;
@@ -61,6 +65,7 @@ public class DoctorController {
     public DoctorResponse create(@Valid @RequestBody CreateDoctor request, Authentication auth) {
         UserAccount user = accounts.create(request.email(), request.password(), UserAccount.Role.DOCTOR);
         Doctor doctor = doctors.save(new Doctor(user, request.name().trim(), request.specialization().trim()));
+        emailVerifications.request(user.getEmail());
         audit.record((Long) auth.getPrincipal(), "DOCTOR_CREATED", "DOCTOR", doctor.getId());
         return DoctorResponse.from(doctor, 0, 0);
     }

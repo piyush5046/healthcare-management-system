@@ -22,7 +22,9 @@ incorrect.
   the patient.
 - Appointment-linked patient pre-visit intake with editable visit reasons,
   patient-provided updates, assigned-doctor review and audited access.
-- Admin-created doctor accounts and a doctor directory.
+- Admin-created doctor accounts and a doctor directory. New doctor accounts receive
+  an email verification link; doctors can sign in before verification but must
+  verify email ownership before opening patient FHIR shares.
 - Patient booking, rescheduling and cancellation, confirmed-visit rescheduling
   requests, rescheduling history, doctor confirmation, completion and no-show
   tracking, and appointment-scoped demo notes and prescriptions.
@@ -153,6 +155,13 @@ MySQL DDL is not transactional; if a migration fails, restore the backup before
 retrying rather than assuming it rolled back. This remains a demo, not a
 production migration procedure.
 
+The doctor reverification migration resets the verification status of **all**
+existing doctor accounts because previous versions marked them verified without
+checking email ownership. Doctors must request a verification email from Account
+security or a rejected FHIR share, then follow the single-use link before opening
+FHIR shares. Other doctor workflows and existing sessions remain available.
+This requires working SMTP; email ownership does not verify licensure.
+
 For the demo administrator, set the following **before starting** the backend:
 
 ```bash
@@ -271,8 +280,8 @@ API endpoints (base URL `http://localhost:8080/api`):
   throttled to one per minute per account.
 - `POST /auth/email-verifications`: public; body
   `{"token":"the-single-use-email-token"}`. Returns 204 on success and
-  consumes the token. Links expire after 24 hours. Existing accounts remain
-  verified during migration.
+  consumes the token. Links expire after 24 hours. Existing doctor accounts
+  must reverify after migration; patient and administrator statuses are unchanged.
 - `POST /auth/login`: same JSON; returns `accessToken`, `tokenType`, and
   `expiresIn` in seconds. Login requests are limited to 30 per minute per
   client IP, with an additional limit of five failed attempts per email per
@@ -306,7 +315,8 @@ API endpoints (base URL `http://localhost:8080/api`):
   direct connection address; forwarded headers are not trusted by default.
   Refresh cookies are `Secure` by default. For local HTTP development only,
   set `AUTH_REFRESH_COOKIE_SECURE=false`.
-- `GET /auth/me`: send `Authorization: Bearer <accessToken>`.
+- `GET /auth/me`: send `Authorization: Bearer <accessToken>`; includes the
+  account's `emailVerified` status.
 - `GET /patients/me`, `PUT /patients/me`: the authenticated patient's own
   profile. The `PUT` body is `{"name":"Demo Patient","phone":"555-0101"}`;
   `GET` returns 404 until a profile is saved. Successful reads and updates are
@@ -351,7 +361,9 @@ API endpoints (base URL `http://localhost:8080/api`):
   access is timestamped and creates a PHI-free in-app notification for the
   patient. The web client removes the token from the URL before accessing the
   share, and forwards it through sign-in using navigation state.
-- `POST /doctors`: admin only, creates a doctor account and profile; body
+- `POST /doctors`: admin only, creates a doctor account and profile and requests
+  an email verification message. Doctors can sign in without verification but
+  must verify their email to open FHIR shares; body
   `{"email":"doctor@example.com","password":"a-long-password","name":"Demo Doctor","specialization":"General"}`.
 - `GET /doctors`: authenticated doctor directory. Each doctor includes a
   `timezone` IANA time-zone ID.

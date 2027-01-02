@@ -11,7 +11,6 @@ import { NotificationPreferencesPage } from './pages/notification-preferences.pa
 import { WaitlistPage } from './pages/waitlist.page';
 import { ReviewModerationPage } from './pages/review-moderation.page';
 import { DoctorReviewsPage } from './pages/doctor-reviews.page';
-import { AccountSecurityPage } from './pages/account-security.page';
 import { ReferralsPage } from './pages/referrals.page';
 import { PreventiveCarePage } from './pages/preventive-care.page';
 
@@ -34,7 +33,7 @@ export const routes: Routes = [
   { path: 'invoices', component: InvoicesPage, canActivate: [authGuard, roleGuard('PATIENT', 'ADMIN')] },
   { path: 'notifications', component: NotificationsPage, canActivate: [authGuard] },
   { path: 'notification-preferences', component: NotificationPreferencesPage, canActivate: [authGuard] },
-  { path: 'account-security', component: AccountSecurityPage, canActivate: [authGuard] },
+  { path: 'account-security', loadComponent: () => import('./pages/account-security.page').then(m => m.AccountSecurityPage), canActivate: [authGuard] },
   { path: 'waitlist', component: WaitlistPage, canActivate: [authGuard, roleGuard('PATIENT')] },
   { path: 'audit', component: AuditPage, canActivate: [authGuard, roleGuard('ADMIN')] },
   { path: 'admin/reviews', component: ReviewModerationPage, canActivate: [authGuard, roleGuard('ADMIN')] },

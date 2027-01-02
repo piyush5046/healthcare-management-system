@@ -853,6 +853,8 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 "email", "email-doctor@example.com", "password", "doctor-password-123",
                 "name", "Email Doctor", "specialization", "General")).andExpect(status().isCreated()))
                 .get("id").asLong();
+        verificationEmailFor("email-doctor@example.com");
+        org.mockito.Mockito.clearInvocations(mailSender);
         String doctor = login("email-doctor@example.com", "doctor-password-123");
         allowAllWeek(doctor);
 
@@ -1940,12 +1942,27 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                         .header("X-FHIR-Share-Token", shareToken))
                 .andExpect(status().isForbidden());
         long recipientUserId = users.findByEmail(recipientEmail).orElseThrow().getId();
-        jdbc.update("UPDATE user_accounts SET email_verified = false WHERE id = ?", recipientUserId);
+        assertFalse(users.findById(recipientUserId).orElseThrow().isEmailVerified());
+        mvc.perform(get("/auth/me").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.emailVerified").value(false));
         mvc.perform(post("/external/fhir-shares/access")
                         .header("Authorization", "Bearer " + doctor)
                         .header("X-FHIR-Share-Token", shareToken))
                 .andExpect(status().isForbidden());
-        jdbc.update("UPDATE user_accounts SET email_verified = true WHERE id = ?", recipientUserId);
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM patient_fhir_share_access_events WHERE share_id = ?",
+                Integer.class, createdShare.path("id").asLong()));
+        String verificationLink = verificationEmailFor(recipientEmail).getText().lines()
+                .filter(line -> line.startsWith("http://")).findFirst().orElseThrow();
+        String verificationToken = org.springframework.web.util.UriComponentsBuilder.fromUriString(verificationLink)
+                .build().getQueryParams().getFirst("emailVerificationToken");
+        send(post("/auth/email-verifications"), null, Map.of("token", verificationToken))
+                .andExpect(status().isNoContent());
+        send(post("/auth/email-verifications"), null, Map.of("token", verificationToken))
+                .andExpect(status().isBadRequest());
+        assertTrue(users.findById(recipientUserId).orElseThrow().isEmailVerified());
+        mvc.perform(get("/auth/me").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.emailVerified").value(true));
         var scopedResponse = mvc.perform(post("/external/fhir-shares/access")
                 .header("Authorization", "Bearer " + doctor)
                 .header("X-FHIR-Share-Token", shareToken)).andExpect(status().isOk()).andReturn();
@@ -2060,6 +2077,42 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 .andExpect(status().isNoContent());
         mvc.perform(get(sharedTimelinePath).header("Authorization", "Bearer " + doctor))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void existingDoctorCanReverifyEmailWithoutLosingTheirSession() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("reverify-share-patient@example.com");
+        String patient = login("reverify-share-patient@example.com", "patient-password-123");
+        String email = "reverify-share-doctor@example.com";
+        send(post("/doctors"), admin, Map.of(
+                "email", email, "password", "doctor-password-123",
+                "name", "Reverify Doctor", "specialization", "General")).andExpect(status().isCreated());
+        verificationEmailFor(email);
+        org.mockito.Mockito.clearInvocations(mailSender);
+        long userId = users.findByEmail(email).orElseThrow().getId();
+        jdbc.update("DELETE FROM email_verification_tokens WHERE user_id = ?", userId);
+        jdbc.update("UPDATE user_accounts SET email_verified = true WHERE id = ?", userId);
+        String doctor = login(email, "doctor-password-123");
+        jdbc.update("UPDATE user_accounts SET email_verified = false WHERE id = ?", userId);
+        String shareToken = body(send(post("/patients/me/fhir-shares"), patient,
+                Map.of("categories", List.of("LAB_RESULT"), "durationDays", 7, "recipientEmail", email))
+                .andExpect(status().isCreated())).path("token").asText();
+        mvc.perform(post("/external/fhir-shares/access")
+                        .header("Authorization", "Bearer " + doctor)
+                        .header("X-FHIR-Share-Token", shareToken)).andExpect(status().isForbidden());
+        mvc.perform(get("/auth/me").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.emailVerified").value(false));
+        send(post("/auth/email-verification-requests"), null, Map.of("email", email))
+                .andExpect(status().isAccepted());
+        String link = verificationEmailFor(email).getText().lines()
+                .filter(line -> line.startsWith("http://")).findFirst().orElseThrow();
+        String token = org.springframework.web.util.UriComponentsBuilder.fromUriString(link).build()
+                .getQueryParams().getFirst("emailVerificationToken");
+        send(post("/auth/email-verifications"), null, Map.of("token", token)).andExpect(status().isNoContent());
+        mvc.perform(post("/external/fhir-shares/access")
+                        .header("Authorization", "Bearer " + doctor)
+                        .header("X-FHIR-Share-Token", shareToken)).andExpect(status().isOk());
     }
 
     @Test
@@ -2203,6 +2256,7 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 "email", "preference-doctor@example.com", "password", "doctor-password-123",
                 "name", "Preference Doctor", "specialization", "General")).andExpect(status().isCreated()))
                 .get("id").asLong();
+        verificationEmailFor("preference-doctor@example.com");
         long doctorUserId = users.findByEmail("preference-doctor@example.com").orElseThrow().getId();
         String doctor = login("preference-doctor@example.com", "doctor-password-123");
         allowAllWeek(doctor);
@@ -3567,6 +3621,19 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
 
     private ResultActions confirmTimeOff(String doctor, Map<String, Object> block, List<?> acknowledged) throws Exception {
         return send(post("/doctors/me/time-off"), doctor, Map.of("block", block, "acknowledged", acknowledged));
+    }
+
+    private SimpleMailMessage verificationEmailFor(String email) {
+        verify(mailSender, org.mockito.Mockito.timeout(5000).atLeastOnce()).send(org.mockito.ArgumentMatchers.argThat(
+                (SimpleMailMessage message) -> message.getTo() != null
+                        && email.equals(message.getTo()[0])
+                        && "Verify your healthcare demo email".equals(message.getSubject())));
+        org.mockito.ArgumentCaptor<SimpleMailMessage> messages =
+                org.mockito.ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender, org.mockito.Mockito.atLeastOnce()).send(messages.capture());
+        return messages.getAllValues().stream().filter(message -> message.getTo() != null
+                && email.equals(message.getTo()[0])
+                && "Verify your healthcare demo email".equals(message.getSubject())).findFirst().orElseThrow();
     }
 
     private void register(String email) throws Exception {

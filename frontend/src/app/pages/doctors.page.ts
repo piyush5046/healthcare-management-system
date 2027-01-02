@@ -51,7 +51,7 @@ import { Appointment, Doctor, PublicDoctorReview } from '../core/models';
       </form></section>
     }
     @if (auth.account()?.role === 'ADMIN') {
-      <section class="card"><div class="eyebrow">ADMINISTRATION</div><h2>Add a doctor</h2><p class="muted">Create a doctor account for this demo.</p><form #doctorForm="ngForm" (ngSubmit)="create()" class="form-stack">
+      <section class="card"><div class="eyebrow">ADMINISTRATION</div><h2>Add a doctor</h2><p class="muted">Create a demo doctor account. The doctor must verify their email before opening patient FHIR shares.</p><form #doctorForm="ngForm" (ngSubmit)="create()" class="form-stack">
         <label>Full name<input name="name" required maxlength="120" [(ngModel)]="newDoctor.name" placeholder="Demo Doctor"></label>
         <label>Specialization<input name="specialization" required maxlength="120" [(ngModel)]="newDoctor.specialization" placeholder="General care"></label>
         <label>Email address<input name="email" type="email" required email maxlength="254" [(ngModel)]="newDoctor.email" placeholder="doctor@example.com"></label>
@@ -211,7 +211,7 @@ export class DoctorsPage implements OnInit {
       await firstValueFrom(this.api.post<Doctor>('/doctors', this.newDoctor));
       this.newDoctor = { name: '', specialization: '', email: '', password: '' };
       await this.load();
-      this.success.set('Doctor account created.');
+      this.success.set('Doctor account created. Verification email requested; the doctor must verify their email to open FHIR shares.');
     } catch (error: unknown) { this.error.set(errorMessage(error)); }
     finally { this.busy.set(false); }
   }
