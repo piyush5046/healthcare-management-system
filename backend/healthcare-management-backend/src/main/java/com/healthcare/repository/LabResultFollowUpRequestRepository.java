@@ -17,6 +17,16 @@ public interface LabResultFollowUpRequestRepository extends JpaRepository<LabRes
 
     List<LabResultFollowUpRequest> findByLabOrderIdInOrderByRequestedAtDescIdDesc(Collection<Long> labOrderIds);
 
+    @Query("select request from LabResultFollowUpRequest request " +
+            "join fetch request.labOrder labOrder " +
+            "join fetch labOrder.appointment appointment " +
+            "join fetch appointment.doctor " +
+            "where appointment.patient.id = :patientId and request.status = :status " +
+            "order by request.requestedAt asc, request.id asc")
+    List<LabResultFollowUpRequest> findPendingForPatient(@Param("patientId") Long patientId,
+                                                         @Param("status") Status status,
+                                                         Pageable pageable);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select request from LabResultFollowUpRequest request where request.id = :requestId")
     Optional<LabResultFollowUpRequest> findByIdForUpdate(@Param("requestId") Long requestId);

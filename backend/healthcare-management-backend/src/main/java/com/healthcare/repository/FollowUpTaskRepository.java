@@ -15,6 +15,7 @@ public interface FollowUpTaskRepository extends JpaRepository<FollowUpTask, Long
     List<FollowUpTask> findByAppointmentIdOrderByDueDateAscIdAsc(Long appointmentId);
 
     @Query("select task from FollowUpTask task join fetch task.appointment appointment " +
+            "join fetch appointment.doctor " +
             "where appointment.patient.id = :patientId and task.status in :statuses " +
             "order by task.dueDate, task.id")
     List<FollowUpTask> findActiveForPatient(@Param("patientId") Long patientId,
