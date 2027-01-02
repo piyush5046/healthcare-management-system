@@ -64,6 +64,19 @@ export interface PatientMedicalHistoryAccessGrant {
   revokedAt: string | null;
   status: 'ACTIVE' | 'EXPIRED' | 'REVOKED';
 }
+
+export interface PatientAccessActivityPage {
+  content: Array<{
+    id: number;
+    doctorId: number;
+    doctorName: string;
+    type: 'MEDICAL_HISTORY' | 'TIMELINE';
+    accessedAt: string;
+  }>;
+  page: number;
+  totalPages: number;
+  totalElements: number;
+}
 export interface SharedPatientMedicalHistoryGrant {
   patientId: number;
   grantedAt: string;

@@ -59,6 +59,10 @@ incorrect.
   results, medication reconciliation, referrals, preventive-care items, and follow-up
   tasks. Clinicians can view it only through the patient's active, explicit history
   grant; clinician reads are audited. It is read-only and does not provide advice.
+- Patients can review and filter successful doctor reads of their medical history
+  and shared timeline, including the doctor and time, and revoke an active history
+  grant from the activity view. This view does not cover other record access;
+  FHIR share openings appear separately.
 - Patients can export the filtered timeline as formula-safe CSV or use a
   print-friendly browser view, or download the available timeline as an audited
   FHIR R4 collection. Exports are available only for the patient's own account;
@@ -317,6 +321,12 @@ API endpoints (base URL `http://localhost:8080/api`):
   medical values.
 - `GET /patients/me/medical-history/access-grants`: patient only; lists each
   doctor permission as active, expired or revoked.
+- `GET /patients/me/medical-history/access-activity`: patient only; paginated
+  successful clinician reads of the patient's medical history and shared timeline.
+  Optional filters are `doctorId` and `type` (`MEDICAL_HISTORY` or `TIMELINE`);
+  `page` is zero-based, with 20 entries per page. Patient reads and unsuccessful
+  requests are excluded, and doctor names reflect the current profile. This is not
+  a complete log of every record access; FHIR share openings are listed separately.
 - `POST /patients/me/medical-history/access-grants`: patient only; grant a
   doctor profile access using `{"doctorId":1,"durationDays":30}`. Durations
   from 1 through 90 days are accepted; the profile offers 7, 30 and 90 days.
