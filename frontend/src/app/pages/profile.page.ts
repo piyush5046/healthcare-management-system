@@ -139,13 +139,15 @@ import {
     </section>
     <section class="card narrow-card medical-history-card">
       <div class="eyebrow">FHIR R4 SHARING</div><h2>Share selected timeline records</h2>
-      <p class="notice warning">Anyone holding the secure link can read the selected synthetic records until it expires or you revoke it. Revocation cannot retract data already downloaded. Share it only with a trusted clinician; do not use real patient data.</p>
+      <p class="notice warning">The recipient must verify the email address you enter before opening these selected synthetic records.
+        Email verification confirms control of that mailbox, not clinician identity. Revocation cannot retract data already downloaded.
+        Do not use real patient data.</p>
       @if (fhirShareError()) { <div class="notice error" role="alert">{{ fhirShareError() }}</div> }
       @if (fhirShareSuccess()) { <div class="notice success" role="status">{{ fhirShareSuccess() }}</div> }
       @if (createdShareUrl()) {
         <div class="detail-section">
           <strong>Copy this link now</strong>
-          <p>The secret is shown only once and is not stored in your account.</p>
+          <p>Send it only to {{ createdShareRecipientEmail() }}. The secret is shown only once and is not stored in your account.</p>
           <label>Time-limited share link
             <input name="createdFhirShareUrl" readonly [value]="createdShareUrl()">
           </label>
@@ -159,6 +161,10 @@ import {
               <option [ngValue]="category.value">{{ category.label }}</option>
             }
           </select>
+        </label>
+        <label>Recipient email address
+          <input name="fhirRecipientEmail" type="email" required maxlength="254"
+                 [(ngModel)]="fhirRecipientEmail" placeholder="clinician@example.com">
         </label>
         <small class="form-help">Select only the categories you intend to share. Hold Ctrl (Windows/Linux) or Command (Mac) to choose more than one.</small>
         <label>From date <span class="optional">Optional</span>
@@ -189,6 +195,7 @@ import {
       @for (share of fhirShares(); track share.id) {
         <div class="detail-section">
           <strong>FHIR R4 share · {{ share.status.toLowerCase() }}</strong>
+          <small>Recipient email: {{ share.recipientEmail }}</small>
           <small>Created {{ share.createdAt | date:'medium' }} · Expires {{ share.expiresAt | date:'medium' }}</small>
           <small>Categories: {{ formatCategories(share.categories) }}</small>
           <small>Date range: {{ share.fromDate || 'Any date' }} – {{ share.throughDate || 'Any date' }}</small>
@@ -232,6 +239,7 @@ export class ProfilePage implements OnInit {
   protected readonly fhirShareSuccess = signal('');
   protected readonly fhirShares = signal<PatientFhirShare[]>([]);
   protected readonly createdShareUrl = signal('');
+  protected readonly createdShareRecipientEmail = signal('');
   private readonly createdShareId = signal<number | null>(null);
   protected readonly fhirShareCategories: Array<{ value: TimelineCategory; label: string }> = [
     { value: 'APPOINTMENT', label: 'Appointments' },
@@ -256,6 +264,7 @@ export class ProfilePage implements OnInit {
   protected fhirFromDate = '';
   protected fhirThroughDate = '';
   protected fhirDurationDays = 7;
+  protected fhirRecipientEmail = '';
 
   async ngOnInit(): Promise<void> {
     await Promise.all([
@@ -440,13 +449,15 @@ export class ProfilePage implements OnInit {
         fromDate: this.fhirFromDate || null,
         throughDate: this.fhirThroughDate || null,
         durationDays: this.fhirDurationDays,
+        recipientEmail: this.fhirRecipientEmail.trim(),
       }));
       if (!share.token) throw new Error('The secure share token was not returned.');
       const { token, ...summary } = share;
       this.fhirShares.update(items => [{ ...summary, token: null }, ...items]);
       this.createdShareId.set(share.id);
+      this.createdShareRecipientEmail.set(share.recipientEmail);
       this.createdShareUrl.set(`${window.location.origin}/shared/fhir#token=${encodeURIComponent(token)}`);
-      this.fhirShareSuccess.set('Share created. Copy the secure link now; it will not be shown again.');
+      this.fhirShareSuccess.set('Share created. Copy the link and send it to the selected recipient.');
     } catch (error: unknown) {
       this.fhirShareError.set(errorMessage(error));
     } finally {
@@ -455,6 +466,7 @@ export class ProfilePage implements OnInit {
   }
   protected dismissCreatedShareLink(): void {
     this.createdShareUrl.set('');
+    this.createdShareRecipientEmail.set('');
     this.createdShareId.set(null);
   }
   protected async revokeFhirShare(share: PatientFhirShare): Promise<void> {

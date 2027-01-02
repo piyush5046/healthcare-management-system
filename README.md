@@ -65,11 +65,15 @@ incorrect.
   the FHIR bundle is a limited mapping of this demo timeline, not a complete
   medical record or a production interoperability profile.
 - Patients can create scoped FHIR R4 share links for selected timeline
-  categories and date ranges. Link secrets are shown once, stored only as
-  SHA-256 hashes, expire within 30 days, and can be revoked. Successful accesses
-  are timestamped for the patient; anyone holding a link can use it, so shares
-  must contain synthetic demo data only. Revoking a link prevents future
-  access, but cannot recall data already downloaded.
+  categories and date ranges, bound to a patient-selected recipient email.
+  Recipients must enter a single-use email code (10-minute expiry, five attempts)
+  before a short-lived access session is issued; codes and link/session secrets
+  are stored only as hashes. Verification emails contain no health data, and
+  verifying an address proves mailbox control, not clinician identity. Share
+  links expire within 30 days, can be revoked, and successful accesses are
+  timestamped for the patient. Existing links are revoked when upgrading to
+  recipient verification. Revoking a link prevents future access but cannot
+  recall data already downloaded.
 - Doctor-managed weekly availability in an IANA time zone, date-specific time off, and a
   patient-facing list of open 30-minute slots.
 - Time-off conflict review and in-app notices for affected patients.
@@ -133,9 +137,11 @@ Flyway records baseline version 0, creates any missing demo tables and
 upgrades the legacy notification enum without deleting rows, then adds
 appointment reminders, waitlists and timed waitlist offers, lab-result
 acknowledgments and follow-up requests, specialist referrals and appointment
-links, and preventive-care tracking. Remove the environment variable after the
-upgrade. A nonempty database without Flyway history is otherwise rejected. Do
-not baseline an unrelated or modified schema: `CREATE TABLE IF NOT EXISTS` does
+links, preventive-care tracking, and recipient verification for patient FHIR
+shares. The migration revokes all existing FHIR share links because their
+recipients were not specified; patients must create replacement links. Remove
+the environment variable after the upgrade. A nonempty database without Flyway
+history is otherwise rejected. Do not baseline an unrelated or modified schema: `CREATE TABLE IF NOT EXISTS` does
 not verify its existing constraints
 or indexes, and Hibernate validation is not a complete schema audit. An
 unsupported notification column stops migration and requires manual review.
