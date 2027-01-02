@@ -88,7 +88,7 @@ import { Appointment, CareAction, Doctor, Notification, PatientCareOverview } fr
                 <div class="list-avatar">!</div>
                 <div class="row-main"><strong>{{ item.title }}</strong><small>Patient #{{ item.patientId }} · {{ actionCategoryLabel(item.category) }}@if (item.dueDate) { · Due {{ item.dueDate | date:'mediumDate':'UTC' }} }</small>@if (item.detail) { <small>{{ item.detail }}</small> }</div>
                 <span class="badge" [class]="item.overdue ? 'overdue' : 'open'">{{ item.overdue ? 'Overdue' : 'Needs review' }}</span>
-                <a class="text-link" [routerLink]="actionRoute(item)" [queryParams]="actionQuery(item)">Review →</a>
+                <a class="text-link" [routerLink]="actionRoute(item)" [queryParams]="actionQuery(item)">{{ item.category === 'LAB_RESULT_QUESTION' ? actionLinkLabel(item) : 'Review' }} →</a>
               </div>
             }
           </section>

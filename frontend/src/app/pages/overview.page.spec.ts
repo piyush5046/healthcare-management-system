@@ -259,6 +259,7 @@ describe('overview page', () => {
     expect(root.textContent).toContain('Lab result question · Synthetic panel');
     expect(root.textContent).toContain('Overdue');
     expect(root.querySelector('a[href*="appointmentId=41"]')).not.toBeNull();
+    expect(root.querySelector('a[href*="appointmentId=41"]')?.textContent).toContain('Review');
     expect(root.querySelector('a[href="/doctor/lab-result-follow-ups"]')?.textContent).toContain('Respond to question');
   });
 });
