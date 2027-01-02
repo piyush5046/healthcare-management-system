@@ -198,17 +198,22 @@ export class OverviewPage implements OnInit {
       : state === 'WAITING_FOR_CLINICIAN' ? 'Waiting for clinician' : 'Scheduled';
   }
   protected actionRoute(item: CareAction): string {
-    return item.category === 'FOLLOW_UP_TASK' || item.category === 'LAB_RESULT_QUESTION' ? '/appointments'
-      : item.category === 'MEDICATION_RECONCILIATION' ? '/medications'
-        : item.category === 'PREVENTIVE_CARE' ? '/preventive-care' : '/referrals';
+    if (item.category === 'FOLLOW_UP_TASK') return '/appointments';
+    if (item.category === 'LAB_RESULT_QUESTION') {
+      return this.auth.account()?.role === 'DOCTOR' ? '/doctor/lab-result-follow-ups' : '/appointments';
+    }
+    return item.category === 'MEDICATION_RECONCILIATION' ? '/medications'
+      : item.category === 'PREVENTIVE_CARE' ? '/preventive-care' : '/referrals';
   }
   protected actionQuery(item: CareAction): { appointmentId: number } | null {
-    return item.category === 'FOLLOW_UP_TASK' || item.category === 'LAB_RESULT_QUESTION'
+    return item.category === 'FOLLOW_UP_TASK'
+      || (item.category === 'LAB_RESULT_QUESTION' && this.auth.account()?.role !== 'DOCTOR')
       ? { appointmentId: item.appointmentId } : null;
   }
   protected actionLinkLabel(item: CareAction): string {
     return item.category === 'FOLLOW_UP_TASK' ? 'Open task'
-      : item.category === 'LAB_RESULT_QUESTION' ? 'View question'
+      : item.category === 'LAB_RESULT_QUESTION'
+        ? this.auth.account()?.role === 'DOCTOR' ? 'Respond to question' : 'View question'
         : item.category === 'MEDICATION_RECONCILIATION' ? 'Review medication'
           : item.category === 'PREVENTIVE_CARE' ? 'View item' : 'View referral';
   }

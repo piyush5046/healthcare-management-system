@@ -1728,6 +1728,89 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
+    void careActionPlansAggregateAllWorkflowTypesForTheirOwners() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("action-plan-patient@example.com");
+        register("action-plan-other-patient@example.com");
+        String patient = login("action-plan-patient@example.com", "patient-password-123");
+        String otherPatient = login("action-plan-other-patient@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "action-plan-doctor@example.com", "password", "action-plan-doctor-password-123",
+                "name", "Action Plan Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        long specialistId = body(send(post("/doctors"), admin, Map.of(
+                "email", "action-plan-specialist@example.com", "password", "action-plan-specialist-password-123",
+                "name", "Action Plan Specialist", "specialization", "Cardiology"))
+                .andExpect(status().isCreated())).get("id").asLong();
+        String doctor = login("action-plan-doctor@example.com", "action-plan-doctor-password-123");
+        String specialist = login("action-plan-specialist@example.com", "action-plan-specialist-password-123");
+        allowAllWeek(doctor);
+        allowAllWeek(specialist);
+
+        Instant startsAt = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        long appointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+
+        send(post("/appointments/" + appointmentId + "/preventive-care"), doctor, Map.of(
+                "category", "SCREENING", "title", "Synthetic action-plan screening",
+                "dueDate", LocalDate.now(ZoneOffset.UTC).plusDays(10).toString()))
+                .andExpect(status().isCreated());
+        send(post("/appointments/" + appointmentId + "/referrals"), doctor, Map.of(
+                "receivingDoctorId", specialistId, "reason", "Synthetic action-plan referral"))
+                .andExpect(status().isCreated());
+
+        String labOrdersPath = "/appointments/" + appointmentId + "/lab-orders";
+        long labOrderId = body(send(post(labOrdersPath), doctor, Map.of(
+                "testName", "Synthetic action-plan panel")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(put(labOrdersPath + "/" + labOrderId + "/result"), doctor,
+                Map.of("result", "Synthetic action-plan result")).andExpect(status().isOk());
+        send(post("/appointments/" + appointmentId + "/lab-orders/" + labOrderId + "/follow-up-requests"),
+                patient, Map.of("message", "Synthetic question for the clinician"))
+                .andExpect(status().isCreated());
+
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "COMPLETED"))
+                .andExpect(status().isOk());
+        long prescriptionId = body(send(post("/appointments/" + appointmentId + "/prescriptions"), doctor, Map.of(
+                "medication", "Synthetic action-plan medication", "dosage", "Synthetic dosage",
+                "instructions", "Synthetic instructions")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(post("/patient/prescriptions/" + prescriptionId + "/reconciliation-events"), patient,
+                Map.of("status", "UNSURE", "note", "Synthetic medication question"))
+                .andExpect(status().isCreated());
+        long taskId = body(send(post("/appointments/" + appointmentId + "/follow-up-tasks"), doctor, Map.of(
+                "title", "Synthetic action-plan task",
+                "dueDate", LocalDate.now(ZoneOffset.UTC).plusDays(2).toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        send(patch("/appointments/" + appointmentId + "/follow-up-tasks/" + taskId + "/status"),
+                patient, Map.of("status", "NEEDS_HELP")).andExpect(status().isOk());
+
+        JsonNode patientPlan = body(mvc.perform(get("/care-overview")
+                .header("Authorization", "Bearer " + patient)).andExpect(status().isOk()))
+                .path("actionItems");
+        List<String> patientCategories = new java.util.ArrayList<>();
+        patientPlan.forEach(item -> patientCategories.add(item.path("category").asText()));
+        assertTrue(patientCategories.containsAll(List.of("FOLLOW_UP_TASK", "LAB_RESULT_QUESTION",
+                "MEDICATION_RECONCILIATION", "PREVENTIVE_CARE", "SPECIALIST_REFERRAL")));
+        assertEquals(0, body(mvc.perform(get("/care-overview")
+                .header("Authorization", "Bearer " + otherPatient)).andExpect(status().isOk()))
+                .path("actionItems").size());
+
+        JsonNode doctorPlan = body(mvc.perform(get("/doctor/care-action-plan")
+                .header("Authorization", "Bearer " + doctor)).andExpect(status().isOk()));
+        List<String> doctorCategories = new java.util.ArrayList<>();
+        doctorPlan.forEach(item -> doctorCategories.add(item.path("category").asText()));
+        assertTrue(doctorCategories.containsAll(List.of("FOLLOW_UP_TASK", "LAB_RESULT_QUESTION",
+                "MEDICATION_RECONCILIATION")));
+        JsonNode specialistPlan = body(mvc.perform(get("/doctor/care-action-plan")
+                .header("Authorization", "Bearer " + specialist)).andExpect(status().isOk()));
+        assertEquals("SPECIALIST_REFERRAL", specialistPlan.path(0).path("category").asText());
+    }
+
+    @Test
     void appointmentRemindersAreIdempotentAndFollowRescheduledAppointments() throws Exception {
         String admin = login("admin@example.com", "admin-password-123");
         register("reminder-patient@example.com");
