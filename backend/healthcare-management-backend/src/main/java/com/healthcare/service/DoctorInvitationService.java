@@ -2,6 +2,7 @@ package com.healthcare.service;
 
 import com.healthcare.entity.Doctor;
 import com.healthcare.entity.DoctorInvitation;
+import com.healthcare.entity.DoctorInvitation.DeliveryStatus;
 import com.healthcare.entity.UserAccount;
 import com.healthcare.repository.DoctorInvitationRepository;
 import com.healthcare.repository.DoctorRepository;
@@ -28,6 +29,7 @@ import org.springframework.web.util.UriComponentsBuilder;
 public class DoctorInvitationService {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Duration LIFETIME = Duration.ofHours(24);
+    private static final Duration DELIVERY_UNCERTAIN_AFTER = Duration.ofMinutes(5);
     private final DoctorRepository doctors;
     private final DoctorInvitationRepository invitations;
     private final AccountService accounts;
@@ -57,7 +59,7 @@ public class DoctorInvitationService {
     }
 
     public record InvitationResponse(Long doctorId, String name, String email, Instant sentAt,
-                                     Instant expiresAt, String status) { }
+                                     Instant expiresAt, String status, DeliveryStatus deliveryStatus) { }
 
     @Transactional
     public Doctor create(String email, String name, String specialization, Long actorId) {
@@ -140,15 +142,21 @@ public class DoctorInvitationService {
         invitations.saveAndFlush(invitation);
         String link = UriComponentsBuilder.fromUriString(frontendUrl).pathSegment("doctor-invitation")
                 .fragment("token=" + token).build().toUriString();
-        events.publishEvent(new DoctorInvitationEmailRequested(doctor.getUser().getEmail(), link));
+        events.publishEvent(new DoctorInvitationEmailRequested(doctor.getId(), invitation.getTokenHash(),
+                doctor.getUser().getEmail(), link));
     }
 
     private static InvitationResponse response(DoctorInvitation invitation, Instant now) {
         Doctor doctor = invitation.getDoctor();
         String status = invitation.getRevokedAt() != null ? "REVOKED"
                 : invitation.getExpiresAt().isAfter(now) ? "PENDING" : "EXPIRED";
+        DeliveryStatus deliveryStatus = invitation.getDeliveryStatus();
+        if (deliveryStatus == DeliveryStatus.QUEUED
+                && !invitation.getSentAt().plus(DELIVERY_UNCERTAIN_AFTER).isAfter(now)) {
+            deliveryStatus = DeliveryStatus.UNKNOWN;
+        }
         return new InvitationResponse(doctor.getId(), doctor.getName(), doctor.getUser().getEmail(),
-                invitation.getSentAt(), invitation.getExpiresAt(), status);
+                invitation.getSentAt(), invitation.getExpiresAt(), status, deliveryStatus);
     }
 
     private static String hash(String token) {

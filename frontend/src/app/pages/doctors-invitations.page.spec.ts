@@ -9,7 +9,8 @@ import { DoctorsPage } from './doctors.page';
 describe('doctor invitations', () => {
   const invitation = {
     doctorId: 7, name: 'Demo Doctor', email: 'doctor@example.com',
-    sentAt: '2090-01-01T10:00:00Z', expiresAt: '2090-01-02T10:00:00Z', status: 'PENDING',
+    sentAt: '2090-01-01T10:00:00Z', expiresAt: '2090-01-02T10:00:00Z',
+    status: 'PENDING', deliveryStatus: 'FAILED',
   };
   const api = { get: vi.fn(), post: vi.fn(), delete: vi.fn() };
 
@@ -75,5 +76,51 @@ describe('doctor invitations', () => {
     expect(api.delete).toHaveBeenCalledWith('/doctors/invitations/7');
     expect(root.textContent).toContain('revoked');
     expect(Array.from(root.querySelectorAll('button')).some(item => item.textContent?.trim() === 'Revoke')).toBe(false);
+  });
+
+  it('shows delivery outcomes and refreshes the invitation status', async () => {
+    const fixture = TestBed.createComponent(DoctorsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.textContent).toContain('Delivery failed. Check mail settings and resend.');
+    api.get.mockImplementation((path: string) => of(path === '/doctors/invitations'
+      ? [{ ...invitation, deliveryStatus: 'SENT' }] : []));
+    Array.from(root.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'Refresh delivery status')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Accepted by the mail server');
+    expect(root.textContent).toContain('inbox delivery is not guaranteed');
+  });
+
+  it.each([
+    ['QUEUED', 'Delivery queued. Refresh for an update.'],
+    ['UNKNOWN', 'Delivery unknown. If needed, resend; only the newest link works.'],
+  ])('explains %s delivery', async (deliveryStatus, message) => {
+    api.get.mockImplementation((path: string) => of(path === '/doctors/invitations'
+      ? [{ ...invitation, deliveryStatus }] : []));
+    const fixture = TestBed.createComponent(DoctorsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain(message);
+  });
+
+  it('marks a queued delivery as unknown when its invitation is revoked', async () => {
+    api.get.mockImplementation((path: string) => of(path === '/doctors/invitations'
+      ? [{ ...invitation, deliveryStatus: 'QUEUED' }] : []));
+    const fixture = TestBed.createComponent(DoctorsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'Revoke')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Delivery unknown');
+    expect(root.textContent).not.toContain('Delivery queued');
   });
 });

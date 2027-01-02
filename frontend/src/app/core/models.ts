@@ -19,6 +19,7 @@ export interface DoctorInvitation {
   sentAt: string;
   expiresAt: string;
   status: 'PENDING' | 'EXPIRED' | 'REVOKED';
+  deliveryStatus: 'QUEUED' | 'SENT' | 'FAILED' | 'UNKNOWN';
 }
 export interface DoctorReview { id: number; rating: number; comment: string | null; createdAt: string }
 export interface PublicDoctorReview extends DoctorReview {
