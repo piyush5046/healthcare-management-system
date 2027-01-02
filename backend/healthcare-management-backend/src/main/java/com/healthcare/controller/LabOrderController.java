@@ -1,6 +1,7 @@
 package com.healthcare.controller;
 
 import com.healthcare.service.LabOrderService;
+import com.healthcare.service.LabOrderService.LabResultReviewResponse;
 import com.healthcare.service.LabOrderService.LabOrderResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -55,5 +56,13 @@ public class LabOrderController {
                                           @Valid @RequestBody LabResultRequest request,
                                           Authentication auth) {
         return labOrders.publishResult(appointmentId, orderId, request.result(), auth);
+    }
+
+    @PutMapping("/{orderId}/review")
+    @PreAuthorize("hasRole('PATIENT')")
+    public LabResultReviewResponse markResultReviewed(@PathVariable Long appointmentId,
+                                                       @PathVariable Long orderId,
+                                                       Authentication auth) {
+        return labOrders.markResultReviewed(appointmentId, orderId, auth);
     }
 }

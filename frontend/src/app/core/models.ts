@@ -98,6 +98,15 @@ export interface RescheduleRequest {
   resolvedAt: string | null;
 }
 export interface Note { id: number; content: string; createdAt: string }
+export type LabResultFollowUpStatus = 'PENDING' | 'RESPONDED';
+export interface LabResultFollowUpRequest {
+  id: number;
+  patientMessage: string | null;
+  doctorResponse: string | null;
+  status: LabResultFollowUpStatus;
+  requestedAt: string;
+  respondedAt: string | null;
+}
 export interface LabOrder {
   id: number;
   appointmentId: number;
@@ -106,6 +115,19 @@ export interface LabOrder {
   result: string | null;
   orderedAt: string;
   resultedAt: string | null;
+  patientReviewedAt: string | null;
+  followUpRequests: LabResultFollowUpRequest[];
+}
+export interface DoctorLabResultFollowUp {
+  id: number;
+  appointmentId: number;
+  labOrderId: number;
+  patientId: number;
+  testName: string;
+  result: string;
+  resultedAt: string;
+  patientMessage: string | null;
+  requestedAt: string;
 }
 export type FollowUpTaskStatus = 'OPEN' | 'COMPLETED' | 'NEEDS_HELP';
 export interface FollowUpTask {

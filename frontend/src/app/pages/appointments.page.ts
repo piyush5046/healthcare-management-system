@@ -7,7 +7,7 @@ import { firstValueFrom, forkJoin, of } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { dateInTimezone, formatLocalSlot, localDate, localSlots, localTimeZone } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
-import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorReview, FollowUpTask, FollowUpTaskStatus, LabOrder, Note, PatientMedicalHistory, PreVisitIntake, Prescription, RescheduleHistory, RescheduleRequest, VisitSummary } from '../core/models';
+import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorReview, FollowUpTask, FollowUpTaskStatus, LabOrder, LabResultFollowUpRequest, Note, PatientMedicalHistory, PreVisitIntake, Prescription, RescheduleHistory, RescheduleRequest, VisitSummary } from '../core/models';
 
 @Component({
   imports: [CommonModule, FormsModule],
@@ -192,6 +192,24 @@ import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorRevi
                 <p><strong>Result</strong></p>
                 <p class="preserve-lines">{{ order.result }}</p>
                 <small>Published {{ order.resultedAt | date:'medium' }}</small>
+                @if (auth.account()?.role === 'PATIENT') {
+                  @if (order.patientReviewedAt) { <p class="muted">Marked reviewed {{ order.patientReviewedAt | date:'medium' }}</p> }
+                  @else { <button class="button secondary" type="button" (click)="markLabResultReviewed(appointment, order)" [disabled]="busy()">Mark result reviewed</button> }
+                  @for (request of order.followUpRequests; track request.id) {
+                    <div class="detail-item">
+                      <strong>{{ request.status === 'PENDING' ? 'Follow-up requested' : 'Doctor replied' }}</strong>
+                      @if (request.patientMessage) { <p class="preserve-lines">Your question: {{ request.patientMessage }}</p> }
+                      @if (request.doctorResponse) { <p class="preserve-lines">Doctor response: {{ request.doctorResponse }}</p> }
+                      <small>{{ request.status === 'PENDING' ? 'Requested' : 'Answered' }} {{ (request.respondedAt || request.requestedAt) | date:'medium' }}</small>
+                    </div>
+                  }
+                  @if (!hasPendingLabFollowUp(order)) {
+                    <form (ngSubmit)="requestLabResultFollowUp(appointment, order)" class="form-stack">
+                      <label>Question for your doctor (optional)<textarea [name]="'labFollowUp-' + order.id" maxlength="1000" rows="2" [value]="labResultFollowUpMessages[order.id] ?? ''" (input)="updateLabResultFollowUpMessage(order.id, $event)" placeholder="Ask your assigned doctor to follow up"></textarea></label>
+                      <button class="button secondary" type="submit" [disabled]="busy()">Ask doctor to follow up</button>
+                    </form>
+                  }
+                }
               } @else { <p class="muted">The result has not been published yet.</p> }
               @if (auth.account()?.role === 'DOCTOR' && (appointment.status === 'CONFIRMED' || appointment.status === 'IN_PROGRESS' || appointment.status === 'COMPLETED')) {
                 <form #labResultForm="ngForm" (ngSubmit)="publishLabResult(appointment, order)" class="form-stack">
@@ -338,6 +356,7 @@ export class AppointmentsPage implements OnInit, OnDestroy {
   protected prescription = { medication: '', dosage: '', instructions: '' };
   protected labOrderDraft = { testName: '', instructions: '' };
   protected labResultDrafts: Record<number, string> = {};
+  protected labResultFollowUpMessages: Record<number, string> = {};
   protected followUpTaskDraft = { title: '', description: '', dueDate: '' };
   protected visitSummaryText = '';
   protected followUpInstructions = '';
@@ -486,6 +505,7 @@ export class AppointmentsPage implements OnInit, OnDestroy {
     this.labResultDrafts = {};
     this.followUpTasks.set([]);
     this.followUpTaskDraft = { title: '', description: '', dueDate: '' };
+    this.labResultFollowUpMessages = {};
     this.visitSummary.set(null);
     this.visitSummaryText = '';
     this.followUpInstructions = '';
@@ -579,6 +599,7 @@ export class AppointmentsPage implements OnInit, OnDestroy {
         this.labResultDrafts = Object.fromEntries(
           data.labOrders.map(order => [order.id, order.result ?? '']),
         );
+        this.labResultFollowUpMessages = {};
         this.visitSummary.set(data.visitSummary);
         this.visitSummaryText = data.visitSummary?.summary ?? '';
         this.followUpInstructions = data.visitSummary?.followUpInstructions ?? '';
@@ -954,6 +975,44 @@ export class AppointmentsPage implements OnInit, OnDestroy {
       await this.open(appointment);
       this.success.set(order.result ? 'Lab result updated.' : 'Lab result published.');
       await this.loadActivity(appointment.id);
+    } catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
+  }
+  protected hasPendingLabFollowUp(order: LabOrder): boolean {
+    return order.followUpRequests.some(request => request.status === 'PENDING');
+  }
+  protected updateLabResultFollowUpMessage(orderId: number, event: Event): void {
+    if (event.target instanceof HTMLTextAreaElement) {
+      this.labResultFollowUpMessages[orderId] = event.target.value;
+    }
+  }
+  protected async markLabResultReviewed(appointment: Appointment, order: LabOrder): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    this.success.set('');
+    try {
+      const review = await firstValueFrom(this.api.put<{ orderId: number; reviewedAt: string }>(
+        `/appointments/${appointment.id}/lab-orders/${order.id}/review`, {},
+      ));
+      this.labOrders.update(orders => orders.map(item => item.id === order.id
+        ? { ...item, patientReviewedAt: review.reviewedAt } : item));
+      this.success.set('Lab result marked as reviewed.');
+    } catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
+  }
+  protected async requestLabResultFollowUp(appointment: Appointment, order: LabOrder): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    this.success.set('');
+    try {
+      const request = await firstValueFrom(this.api.post<LabResultFollowUpRequest>(
+        `/appointments/${appointment.id}/lab-orders/${order.id}/follow-up-requests`,
+        { message: this.labResultFollowUpMessages[order.id]?.trim() || null },
+      ));
+      this.labOrders.update(orders => orders.map(item => item.id === order.id
+        ? { ...item, followUpRequests: [request, ...item.followUpRequests] } : item));
+      this.labResultFollowUpMessages[order.id] = '';
+      this.success.set('Your doctor has been asked to follow up on this result.');
     } catch (error: unknown) { this.error.set(errorMessage(error)); }
     finally { this.busy.set(false); }
   }

@@ -28,6 +28,8 @@ incorrect.
   with patient access, an optional follow-up-date reminder, and audited edits.
 - Appointment-linked synthetic lab orders and results, visible to the patient and
   assigned doctor, with patient alerts and audited result publication/corrections.
+- Patient acknowledgments of published lab results and clarification requests,
+  with an assigned-doctor response queue, patient notifications and audited actions.
 - Doctor-authored follow-up tasks for completed visits, with due-date reminders;
   patients can mark them complete or request help, and doctors can reopen them.
 - Patient medication list with synthetic prescription refill requests; the
@@ -95,7 +97,8 @@ mvn spring-boot:run
 
 Flyway records baseline version 0, creates any missing demo tables and
 upgrades the legacy notification enum without deleting rows, then adds
-appointment reminders, waitlists and timed waitlist offers. Remove the
+appointment reminders, waitlists and timed waitlist offers, and lab-result
+acknowledgments and follow-up requests. Remove the
 environment variable after the upgrade. A nonempty database without Flyway
 history is otherwise rejected. Do not baseline an unrelated or modified
 schema: `CREATE TABLE IF NOT EXISTS` does not verify its existing constraints

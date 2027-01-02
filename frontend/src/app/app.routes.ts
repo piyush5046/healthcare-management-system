@@ -22,6 +22,7 @@ export const routes: Routes = [
   { path: 'medications', component: MedicationsPage, canActivate: [authGuard, roleGuard('PATIENT', 'DOCTOR')] },
   { path: 'availability', component: AvailabilityPage, canActivate: [authGuard, roleGuard('DOCTOR')] },
   { path: 'doctor/reviews', component: DoctorReviewsPage, canActivate: [authGuard, roleGuard('DOCTOR')] },
+  { path: 'doctor/lab-result-follow-ups', loadComponent: () => import('./pages/doctor-lab-result-follow-ups.page').then(m => m.DoctorLabResultFollowUpsPage), canActivate: [authGuard, roleGuard('DOCTOR')] },
   { path: 'doctor/shared-medical-history', loadComponent: () => import('./pages/shared-medical-history.page').then(m => m.SharedMedicalHistoryPage), canActivate: [authGuard, roleGuard('DOCTOR')] },
   { path: 'profile', loadComponent: () => import('./pages/profile.page').then(m => m.ProfilePage), canActivate: [authGuard, roleGuard('PATIENT')] },
   { path: 'invoices', component: InvoicesPage, canActivate: [authGuard, roleGuard('PATIENT', 'ADMIN')] },
