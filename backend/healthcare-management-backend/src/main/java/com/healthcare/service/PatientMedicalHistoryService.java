@@ -46,7 +46,7 @@ public class PatientMedicalHistoryService {
     public HistoryResponse update(Long patientId, UpdateRequest request) {
         String allergies = normalize(request.allergies());
         String conditions = normalize(request.conditions());
-        PatientMedicalHistory history = histories.findById(patientId).orElse(null);
+        PatientMedicalHistory history = histories.findByIdForUpdate(patientId).orElse(null);
         if (history != null && Objects.equals(history.getAllergies(), allergies)
                 && Objects.equals(history.getConditions(), conditions)) {
             return toResponse(history);

@@ -19,6 +19,8 @@ import { Notification } from '../core/models';
             <strong>{{ label(notification.type) }}</strong>
             <small>{{ resourceLabel(notification.type) }} #{{ notification.resourceId }} · {{ notification.createdAt | date:'medium' }}</small>
             @if (notification.type === 'WAITLIST_SLOT_AVAILABLE') { <a routerLink="/waitlist">View waitlist</a> }
+            @else if (notification.type === 'ALLERGY_REPORT_SUBMITTED') { <a routerLink="/doctor/shared-medical-history">Review allergy report</a> }
+            @else if (notification.type === 'ALLERGY_REPORT_REVIEWED') { <a routerLink="/profile">View allergy report</a> }
             @else if (notification.type.startsWith('PRESCRIPTION_REFILL_') || notification.type === 'MEDICATION_DOSE_REPORTED' || notification.type === 'MEDICATION_DOSE_REVIEWED' || notification.type === 'MED_RECONCILIATION_REPORTED' || notification.type === 'MED_RECONCILIATION_REVIEWED') { <a routerLink="/medications">View medication activity</a> }
             @else if (notification.type === 'LAB_RESULT_FOLLOW_UP_REQUESTED') { <a routerLink="/doctor/lab-result-follow-ups">Review patient question</a> }
             @else if (notification.type === 'REFERRAL_CREATED' || notification.type === 'REFERRAL_STATUS_CHANGED') { <a routerLink="/referrals">View referral status</a> }
@@ -73,6 +75,8 @@ export class NotificationsPage implements OnInit {
       value === 'MEDICATION_DOSE_REVIEWED' ? 'Your clinician reviewed a medication dose report' :
       value === 'MED_RECONCILIATION_REPORTED' ? 'A patient submitted a medication status update' :
       value === 'MED_RECONCILIATION_REVIEWED' ? 'Your clinician reviewed your medication status update' :
+      value === 'ALLERGY_REPORT_SUBMITTED' ? 'A patient submitted an allergy report for your review' :
+      value === 'ALLERGY_REPORT_REVIEWED' ? 'Your clinician reviewed your allergy report' :
       value === 'PREVENTIVE_CARE_ADDED' ? 'A clinician added a preventive-care item' :
       value === 'PREVENTIVE_CARE_STATUS_CHANGED' ? 'A patient updated a preventive-care item' :
       value.toLowerCase().replaceAll('_', ' ');
@@ -85,6 +89,7 @@ export class NotificationsPage implements OnInit {
       value === 'MEDICATION_DOSE_REPORTED' ? 'Medication dose' :
       value === 'MEDICATION_DOSE_REVIEWED' ? 'Medication dose' :
       value === 'MED_RECONCILIATION_REPORTED' || value === 'MED_RECONCILIATION_REVIEWED' ? 'Medication status' :
+      value === 'ALLERGY_REPORT_SUBMITTED' || value === 'ALLERGY_REPORT_REVIEWED' ? 'Allergy report' :
       value === 'WAITLIST_SLOT_AVAILABLE' ? 'Waitlist entry' : 'Appointment';
   }
   protected async load(): Promise<void> {

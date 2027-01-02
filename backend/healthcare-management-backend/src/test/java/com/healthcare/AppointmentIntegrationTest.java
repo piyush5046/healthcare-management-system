@@ -397,6 +397,121 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
+    void allergyReportsRequirePatientGrantAndExplicitClinicianConfirmation() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("allergy-report-patient@example.com");
+        register("allergy-report-other-patient@example.com");
+        String patient = login("allergy-report-patient@example.com", "patient-password-123");
+        String otherPatient = login("allergy-report-other-patient@example.com", "patient-password-123");
+        long patientId = users.findByEmail("allergy-report-patient@example.com").orElseThrow().getId();
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                        "email", "allergy-report-doctor@example.com", "password", "allergy-report-doctor-password-123",
+                        "name", "Allergy Review Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                        .get("id").asLong();
+        body(send(post("/doctors"), admin, Map.of(
+                        "email", "allergy-report-other-doctor@example.com", "password", "allergy-report-other-doctor-password-123",
+                        "name", "Other Allergy Doctor", "specialization", "General")).andExpect(status().isCreated()));
+        String doctor = login("allergy-report-doctor@example.com", "allergy-report-doctor-password-123");
+        String otherDoctor = login("allergy-report-other-doctor@example.com", "allergy-report-other-doctor-password-123");
+        send(put("/patients/me/medical-history"), patient,
+                        Map.of("allergies", "Penicillin", "conditions", "Asthma")).andExpect(status().isOk());
+        send(post("/patients/me/medical-history/access-grants"), patient,
+                        Map.of("doctorId", doctorId, "durationDays", 30)).andExpect(status().isCreated());
+
+        String patientReportsPath = "/patients/me/medical-history/allergy-reconciliation";
+        String doctorReportsPath = "/doctors/me/patients/" + patientId + "/allergy-reconciliation";
+        Map<String, Object> reportRequest = Map.of(
+                        "doctorId", doctorId, "reportType", "CORRECTION",
+                        "allergen", "Penicillin", "details", "Please verify this entry.");
+        send(post(patientReportsPath), otherPatient, reportRequest).andExpect(status().isNotFound());
+        send(post(patientReportsPath), patient,
+                        Map.of("doctorId", doctorId, "reportType", "INVALID", "allergen", "Penicillin"))
+                        .andExpect(status().isBadRequest());
+        send(post(patientReportsPath), patient,
+                        Map.of("doctorId", doctorId, "reportType", "MISSING", "allergen", "x".repeat(201)))
+                        .andExpect(status().isBadRequest());
+
+        JsonNode report = body(send(post(patientReportsPath), patient, reportRequest)
+                        .andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.allergiesAtReport").value("Penicillin"))
+                        .andExpect(jsonPath("$.clinicianDecision").doesNotExist()));
+        long reportId = report.get("id").asLong();
+        mvc.perform(get("/patients/me/medical-history").header("Authorization", "Bearer " + patient))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.allergies").value("Penicillin"));
+        mvc.perform(get(patientReportsPath).header("Authorization", "Bearer " + patient))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$[0].allergen").value("Penicillin"));
+        mvc.perform(get(doctorReportsPath).header("Authorization", "Bearer " + otherDoctor))
+                        .andExpect(status().isNotFound());
+        mvc.perform(get(doctorReportsPath).header("Authorization", "Bearer " + doctor))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$[0].patientDetails").value("Please verify this entry."));
+        send(patch("/doctors/me/allergy-reconciliation/" + reportId), otherDoctor,
+                        Map.of("decision", "CONFIRMED", "expectedAllergies", "Penicillin",
+                                "updatedAllergies", "Penicillin, Latex"))
+                        .andExpect(status().isNotFound());
+        send(patch("/doctors/me/allergy-reconciliation/" + reportId), doctor,
+                        Map.of("decision", "FOLLOW_UP_REQUIRED", "note", " "))
+                        .andExpect(status().isBadRequest());
+        send(patch("/doctors/me/allergy-reconciliation/" + reportId), doctor,
+                        Map.of("decision", "CONFIRMED", "expectedAllergies", "Penicillin"))
+                        .andExpect(status().isBadRequest());
+        send(put("/patients/me/medical-history"), patient,
+                        Map.of("allergies", "Penicillin, Acetaminophen", "conditions", "Asthma"))
+                        .andExpect(status().isOk());
+        send(patch("/doctors/me/allergy-reconciliation/" + reportId), doctor,
+                        Map.of("decision", "CONFIRMED", "expectedAllergies", "Penicillin",
+                                "updatedAllergies", "Penicillin, Latex"))
+                        .andExpect(status().isConflict());
+
+        send(patch("/doctors/me/allergy-reconciliation/" + reportId), doctor,
+                        Map.of("decision", "CONFIRMED", "note", "Reviewed with the patient.",
+                                "expectedAllergies", "Penicillin, Acetaminophen",
+                                "updatedAllergies", " Penicillin, Latex "))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.clinicianDecision").value("CONFIRMED"))
+                        .andExpect(jsonPath("$.clinicianConfirmedAllergies").value("Penicillin, Latex"))
+                        .andExpect(jsonPath("$.reviewedAt").isNotEmpty());
+        send(patch("/doctors/me/allergy-reconciliation/" + reportId), doctor,
+                        Map.of("decision", "NOT_CONFIRMED")).andExpect(status().isConflict());
+        mvc.perform(get("/patients/me/medical-history").header("Authorization", "Bearer " + patient))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.allergies").value("Penicillin, Latex"));
+
+        JsonNode unconfirmedReport = body(send(post(patientReportsPath), patient,
+                        Map.of("doctorId", doctorId, "reportType", "UNSURE", "allergen", "Acetaminophen"))
+                        .andExpect(status().isCreated()));
+        send(patch("/doctors/me/allergy-reconciliation/" + unconfirmedReport.get("id").asLong()), doctor,
+                        Map.of("decision", "NOT_CONFIRMED", "note", "Not verified at this visit."))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.clinicianDecision").value("NOT_CONFIRMED"));
+        mvc.perform(get("/patients/me/medical-history").header("Authorization", "Bearer " + patient))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.allergies").value("Penicillin, Latex"));
+
+        JsonNode followUpReport = body(send(post(patientReportsPath), patient,
+                        Map.of("doctorId", doctorId, "reportType", "MISSING", "allergen", "Sulfa"))
+                        .andExpect(status().isCreated()));
+        send(patch("/doctors/me/allergy-reconciliation/" + followUpReport.get("id").asLong()), doctor,
+                        Map.of("decision", "FOLLOW_UP_REQUIRED", "note", " "))
+                        .andExpect(status().isBadRequest());
+        send(patch("/doctors/me/allergy-reconciliation/" + followUpReport.get("id").asLong()), doctor,
+                        Map.of("decision", "FOLLOW_UP_REQUIRED", "note", "Please discuss this at your next visit."))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.clinicianDecision").value("FOLLOW_UP_REQUIRED"))
+                        .andExpect(jsonPath("$.clinicianNote").value("Please discuss this at your next visit."));
+        mvc.perform(get(patientReportsPath).header("Authorization", "Bearer " + patient))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$[2].allergiesAtReport").value("Penicillin"))
+                        .andExpect(jsonPath("$[2].clinicianConfirmedAllergies").value("Penicillin, Latex"));
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + doctor))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$[?(@.type == 'ALLERGY_REPORT_SUBMITTED')]").isNotEmpty());
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$[?(@.type == 'ALLERGY_REPORT_REVIEWED')]").isNotEmpty());
+        assertEquals(List.of("ALLERGY_RECONCILIATION_REPORTED", "ALLERGY_RECONCILIATION_REVIEWED"),
+                        auditEvents.findByResourceTypeAndResourceIdOrderByIdAsc(
+                                        "ALLERGY_RECONCILIATION_EVENT", reportId).stream()
+                                .map(AuditEvent::getAction).toList());
+    }
+
+    @Test
     void successfulPatientProfileReadsAreAudited() throws Exception {
         String admin = login("admin@example.com", "admin-password-123");
         register("profile-audit@example.com");

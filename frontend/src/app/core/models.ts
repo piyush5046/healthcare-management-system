@@ -40,6 +40,21 @@ export interface TimeOffConflict {
 }
 export interface PatientProfile { id: number; name: string; phone: string | null }
 export interface PatientMedicalHistory { allergies: string | null; conditions: string | null }
+export interface AllergyReconciliationReport {
+  id: number;
+  patientId: number;
+  doctorId: number;
+  doctorName: string;
+  reportType: 'MISSING' | 'CORRECTION' | 'UNSURE';
+  allergen: string;
+  patientDetails: string | null;
+  allergiesAtReport: string | null;
+  reportedAt: string;
+  clinicianDecision: 'CONFIRMED' | 'NOT_CONFIRMED' | 'FOLLOW_UP_REQUIRED' | null;
+  clinicianNote: string | null;
+  clinicianConfirmedAllergies: string | null;
+  reviewedAt: string | null;
+}
 export interface PatientMedicalHistoryAccessGrant {
   id: number;
   doctorId: number;
