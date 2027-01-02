@@ -35,7 +35,8 @@ incorrect.
 - Patient acknowledgments of published lab results and clarification requests,
   with an assigned-doctor response queue, patient notifications and audited actions.
 - Appointment-linked specialist referrals with patient status tracking, receiving
-  doctor queues, transition notifications and audited updates.
+  doctor queues, scheduled specialist visit tracking, required completion
+  summaries shared with the patient and referring doctor, and audited updates.
 - Clinician-entered preventive-care items for screenings and vaccinations, with
   due dates, patient status tracking, notifications and audited updates. The app
   does not generate medical recommendations.

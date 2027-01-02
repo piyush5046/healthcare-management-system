@@ -988,6 +988,10 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
         mvc.perform(get("/doctor/referral-queue").header("Authorization", "Bearer " + referrer))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/doctor/referral-outbox").header("Authorization", "Bearer " + referrer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(get("/doctor/referral-outbox").header("Authorization", "Bearer " + otherDoctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
         mvc.perform(get("/doctor/referral-queue").header("Authorization", "Bearer " + patient))
                 .andExpect(status().isForbidden());
 
@@ -997,12 +1001,37 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         send(patch(statusPath), specialist, Map.of("status", "ACCEPTED"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACCEPTED"));
         send(patch(statusPath), specialist, Map.of("status", "SCHEDULED"))
+                .andExpect(status().isBadRequest());
+        send(patch(statusPath), specialist, Map.of("status", "SCHEDULED",
+                "scheduledAt", Instant.ofEpochMilli(Instant.now().toEpochMilli() - 60_000).toString()))
+                .andExpect(status().isBadRequest());
+        Instant specialistVisit = Instant.ofEpochMilli(Instant.now().toEpochMilli() + 86_400_000);
+        send(patch(statusPath), specialist, Map.of("status", "SCHEDULED",
+                "scheduledAt", specialistVisit.toString()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SCHEDULED"));
         send(patch(statusPath), specialist, Map.of("status", "COMPLETED"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
+                .andExpect(status().isBadRequest());
+        send(patch(statusPath), specialist, Map.of("status", "COMPLETED",
+                "outcomeSummary", "x".repeat(2001)))
+                .andExpect(status().isBadRequest());
+        send(patch(statusPath), specialist, Map.of("status", "COMPLETED",
+                "outcomeSummary", "  Synthetic specialist outcome summary  "))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.scheduledAt").value(specialistVisit.toString()))
+                .andExpect(jsonPath("$.outcomeSummary").value("Synthetic specialist outcome summary"))
+                .andExpect(jsonPath("$.completedAt").isNotEmpty());
         send(patch(statusPath), specialist, Map.of("status", "ACCEPTED")).andExpect(status().isConflict());
         mvc.perform(get("/doctor/referral-queue").header("Authorization", "Bearer " + specialist))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/doctor/referral-outbox").header("Authorization", "Bearer " + referrer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].outcomeSummary").value("Synthetic specialist outcome summary"));
+        mvc.perform(get("/patient/referrals").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].outcomeSummary").value("Synthetic specialist outcome summary"));
+        mvc.perform(get("/doctor/referral-outbox").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isForbidden());
 
         JsonNode second = body(send(post(referralsPath), referrer, request)
                 .andExpect(status().isCreated()));
@@ -1020,11 +1049,14 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         assertEquals(1, reminderCount(patientId, secondReferralId, Notification.Type.REFERRAL_STATUS_CHANGED));
         assertEquals(3, reminderCount(referrerUserId, referralId, Notification.Type.REFERRAL_STATUS_CHANGED));
         assertEquals(1, reminderCount(referrerUserId, secondReferralId, Notification.Type.REFERRAL_STATUS_CHANGED));
+        assertEquals(1, reminderCount(patientId, referralId, Notification.Type.REFERRAL_OUTCOME_AVAILABLE));
+        assertEquals(1, reminderCount(referrerUserId, referralId, Notification.Type.REFERRAL_OUTCOME_AVAILABLE));
 
         List<AuditEvent> referralAudit = auditEvents
                 .findByResourceTypeAndResourceIdOrderByIdAsc("REFERRAL", referralId);
         assertTrue(referralAudit.stream().anyMatch(event -> event.getAction().equals("REFERRAL_CREATED")));
         assertTrue(referralAudit.stream().anyMatch(event -> event.getAction().equals("REFERRAL_STATUS_CHANGED")));
+        assertTrue(referralAudit.stream().anyMatch(event -> event.getAction().equals("REFERRAL_OUTCOME_RECORDED")));
         assertFalse(referralAudit.toString().contains("Synthetic referral reason"));
     }
 

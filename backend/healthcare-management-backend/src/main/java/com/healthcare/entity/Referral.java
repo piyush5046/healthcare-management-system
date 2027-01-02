@@ -41,6 +41,12 @@ public class Referral {
     private Instant createdAt;
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+    @Column(name = "scheduled_at")
+    private Instant scheduledAt;
+    @Column(name = "completed_at")
+    private Instant completedAt;
+    @Column(name = "outcome_summary", length = 2000)
+    private String outcomeSummary;
 
     protected Referral() { }
 
@@ -60,6 +66,9 @@ public class Referral {
     public Status getStatus() { return status; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
+    public Instant getScheduledAt() { return scheduledAt; }
+    public Instant getCompletedAt() { return completedAt; }
+    public String getOutcomeSummary() { return outcomeSummary; }
 
     public boolean canTransitionTo(Status next) {
         return switch (status) {
@@ -70,8 +79,13 @@ public class Referral {
         };
     }
 
-    public void transitionTo(Status next) {
+    public void transitionTo(Status next, Instant scheduledAt, String outcomeSummary, Instant transitionedAt) {
         status = next;
-        updatedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        if (next == Status.SCHEDULED) this.scheduledAt = scheduledAt;
+        if (next == Status.COMPLETED) {
+            this.completedAt = transitionedAt;
+            this.outcomeSummary = outcomeSummary;
+        }
+        updatedAt = transitionedAt.truncatedTo(ChronoUnit.MICROS);
     }
 }

@@ -91,6 +91,9 @@ export interface Referral {
   status: ReferralStatus;
   createdAt: string;
   updatedAt: string;
+  scheduledAt: string | null;
+  completedAt: string | null;
+  outcomeSummary: string | null;
 }
 export type PreventiveCareCategory = 'SCREENING' | 'VACCINATION' | 'OTHER';
 export type PreventiveCareStatus = 'DUE' | 'SCHEDULED' | 'COMPLETED' | 'DECLINED';

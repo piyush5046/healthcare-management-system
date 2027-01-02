@@ -7,6 +7,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.Future;
+import java.time.Instant;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -30,7 +32,8 @@ public class ReferralController {
 
     public record CreateReferralRequest(@NotNull Long receivingDoctorId,
                                         @NotBlank @Size(max = 1000) String reason) { }
-    public record ReferralStatusRequest(@NotNull Status status) { }
+    public record ReferralStatusRequest(@NotNull Status status, @Future Instant scheduledAt,
+                                        @Size(max = 2000) String outcomeSummary) { }
 
     @GetMapping("/appointments/{appointmentId}/referrals")
     public List<ReferralResponse> forAppointment(@PathVariable Long appointmentId, Authentication auth) {
@@ -58,11 +61,18 @@ public class ReferralController {
         return referrals.doctorQueue(auth);
     }
 
+    @GetMapping("/doctor/referral-outbox")
+    @PreAuthorize("hasRole('DOCTOR')")
+    public List<ReferralResponse> doctorOutbox(Authentication auth) {
+        return referrals.doctorOutbox(auth);
+    }
+
     @PatchMapping("/doctor/referrals/{referralId}/status")
     @PreAuthorize("hasRole('DOCTOR')")
     public ReferralResponse transition(@PathVariable Long referralId,
                                        @Valid @RequestBody ReferralStatusRequest request,
                                        Authentication auth) {
-        return referrals.transition(referralId, request.status(), auth);
+        return referrals.transition(referralId, request.status(), request.scheduledAt(),
+                request.outcomeSummary(), auth);
     }
 }
