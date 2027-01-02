@@ -18,10 +18,16 @@ type TimelineFilter = 'ALL' | TimelineCategory;
       <p>{{ auth.account()?.role === 'DOCTOR'
         ? 'Read-only timeline available only while the patient’s explicit access grant is active.'
         : 'A recent chronological view of visits, results, medication reports, and care updates.' }}</p>
-    </div><button class="button secondary" type="button" (click)="load()" [disabled]="loading()">Refresh</button></div>
+    </div><div class="timeline-toolbar">
+      @if (auth.account()?.role === 'PATIENT') {
+        <button class="button secondary" type="button" (click)="exportCsv()" [disabled]="loading() || filteredEntries().length === 0 || invalidDateRange()">Download CSV</button>
+        <button class="button secondary" type="button" (click)="printSummary()" [disabled]="loading() || filteredEntries().length === 0 || invalidDateRange()">Print / Save PDF</button>
+      }
+      <button class="button secondary" type="button" (click)="load()" [disabled]="loading()">Refresh</button>
+    </div></div>
     <div class="notice warning">Demo only. Up to the latest 100 entries per category are shown. Timeline entries reflect recorded information and are not medical advice.</div>
     @if (error()) { <div class="notice error" role="alert">{{ error() }} <button class="link-button" type="button" (click)="load()">Try again</button></div> }
-    <section class="card">
+    <section class="card timeline-card">
       <div class="card-header"><div><div class="eyebrow">RECORDED HISTORY</div><h2>Timeline</h2></div>
         <span class="count-pill">{{ filteredEntries().length }} entries</span></div>
       <div class="admin-date-filters timeline-filters">
@@ -118,6 +124,68 @@ export class PatientTimelinePage implements OnInit {
     this.fromDate = '';
     this.throughDate = '';
     this.category = 'ALL';
+  }
+
+  protected async exportCsv(): Promise<void> {
+    let objectUrl: string | null = null;
+    this.error.set('');
+    try {
+      this.entries.set(await firstValueFrom(this.api.post<PatientTimelineEntry[]>(
+        '/patient/timeline/export', { format: 'CSV' },
+      )));
+      const rows: Array<Array<string>> = [
+        ['Careline demo', 'Patient health timeline export'],
+        ['Exported at (UTC)', new Date().toISOString()],
+        ['Category filter', this.category],
+        ['From date', this.fromDate || 'All dates'],
+        ['Through date', this.throughDate || 'All dates'],
+        ['Data window', 'Up to 100 latest entries per category'],
+        [],
+        ['Recorded at (UTC)', 'Category', 'Title', 'Status', 'Details', 'Due date', 'Appointment ID'],
+        ...this.filteredEntries().map(entry => [
+          entry.occurredAt, this.categoryLabel(entry.category), entry.title, this.statusLabel(entry.status),
+          entry.detail ?? '', entry.dueDate ?? '', String(entry.appointmentId),
+        ]),
+      ];
+      const csv = rows.map(row => row.map(value => this.csvField(value)).join(',')).join('\r\n');
+      const blob = new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' });
+      objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = `health-timeline-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.append(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+      }
+    } catch (error: unknown) {
+      this.error.set(errorMessage(error));
+    } finally {
+      if (objectUrl !== null) URL.revokeObjectURL(objectUrl);
+    }
+  }
+
+  protected async printSummary(): Promise<void> {
+    this.error.set('');
+    try {
+      this.entries.set(await firstValueFrom(this.api.post<PatientTimelineEntry[]>(
+        '/patient/timeline/export', { format: 'PRINT' },
+      )));
+      document.body.classList.add('printing-health-timeline');
+      window.addEventListener('afterprint', () => {
+        document.body.classList.remove('printing-health-timeline');
+      }, { once: true });
+      window.print();
+    } catch (error: unknown) {
+      document.body.classList.remove('printing-health-timeline');
+      this.error.set(errorMessage(error));
+    }
+  }
+
+  private csvField(value: string): string {
+    const safeText = /^[\s\u0000-\u001f]*[=+\-@]/.test(value) ? `'${value}` : value;
+    return `"${safeText.replaceAll('"', '""')}"`;
   }
 
   protected categoryLabel(category: TimelineCategory): string {

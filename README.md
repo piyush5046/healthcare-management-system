@@ -59,6 +59,9 @@ incorrect.
   results, medication reconciliation, referrals, preventive-care items, and follow-up
   tasks. Clinicians can view it only through the patient's active, explicit history
   grant; clinician reads are audited. It is read-only and does not provide advice.
+- Patients can export the filtered timeline as formula-safe CSV or use a
+  print-friendly browser view. Exports are audited and available only for the
+  patient's own account.
 - Doctor-managed weekly availability in an IANA time zone, date-specific time off, and a
   patient-facing list of open 30-minute slots.
 - Time-off conflict review and in-app notices for affected patients.

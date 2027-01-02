@@ -114,3 +114,25 @@ textarea { resize: vertical; }.form-help { display: block; color: #92a298; font-
 .auth-layout { min-height: 100vh; display: grid; grid-template-columns: 1.05fr 1fr; background: #fff; }.auth-story { padding: 50px 9%; display: flex; flex-direction: column; color: white; background: radial-gradient(circle at 20% 75%, #36795e, transparent 38%), linear-gradient(145deg, #234f40, #193e33); }.auth-brand { color: #fff; }.auth-brand .brand-mark { background: #7bcaa1; color: #1d5b44; }.auth-brand small { color: #a8c8b7; }.story-content { margin: auto 0; padding: 70px 0; max-width: 500px; }.story-tag { color: #9ad2b1; font-size: 10px; letter-spacing: .18em; font-weight: 800; margin-bottom: 22px; }.story-content h1 { font-size: clamp(38px, 4vw, 58px); font-weight: 650; letter-spacing: -.055em; line-height: 1.12; }.story-content h1 em { color: #a0ddba; font-style: normal; }.story-content > p { color: #bdd5c7; max-width: 380px; font-size: 14px; margin: 24px 0 44px; }.story-card { max-width: 350px; display: flex; gap: 13px; align-items: center; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 16px; }.story-cross { display: grid; place-items: center; width: 38px; height: 38px; background: rgba(170,228,190,.16); color: #b2e2c5; border-radius: 10px; }.story-card strong, .story-card small { display: block; color: #ebf7ef; font-size: 12px; }.story-card small { color: #b4d2be; margin-top: 5px; font-size: 11px; }.story-footer { color: #9ec0aa; font-size: 11px; }.auth-panel { display: grid; place-items: center; padding: 50px 25px; }.auth-box { width: min(390px, 100%); }.auth-box h2 { font-size: 31px; letter-spacing: -.05em; color: #263d32; margin: 0 0 10px; }.auth-box > p { color: #93a398; font-size: 13px; }.auth-box .form-stack { margin-top: 30px; }.auth-switch { text-align: center; margin: 25px 0 0; }.auth-safety { border-top: 1px solid #edf1ed; padding-top: 21px; margin-top: 45px; color: #a2b0a7; font-size: 11px; line-height: 1.7; }.auth-safety strong { color: #789183; }.mobile-brand { display: none; }
 @media (max-width: 980px) { .sidebar { width: 205px; flex-basis: 205px; }.main-content { padding: 25px; }.topbar { padding: 0 25px; }.overview-grid, .two-column, .appointment-layout { grid-template-columns: 1fr; }.admin-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }.details-placeholder { display: none; } }
 @media (max-width: 700px) { .workspace { display: block; }.sidebar { position: static; width: 100%; height: auto; padding: 17px; border-right: 0; border-bottom: 1px solid #e6eee8; }.brand { padding: 0 0 15px; }.nav-caption { display: none; }nav { display: flex; overflow-x: auto; padding-bottom: 5px; gap: 4px; }nav a { flex: none; min-height: 38px; padding: 0 9px; }.sidebar-footer { margin-top: 8px; padding-top: 12px; }.user-summary { flex: 0 1 190px; }.topbar { display: none; }.main-content { padding: 20px 16px 35px; }.safety-banner { margin-bottom: 27px; }.page-heading { align-items: start; flex-direction: column; gap: 14px; }.stat-grid { grid-template-columns: 1fr; gap: 10px; }.stat-card { padding: 15px 18px; }.stat-card > strong { font-size: 25px; }.admin-date-filters { grid-template-columns: 1fr; }.admin-date-filters > span { padding-bottom: 0; }.admin-report-heading { align-items: start; }.audit-filter-grid { grid-template-columns: 1fr; }.audit-filter-actions { align-items: center; }.audit-pagination { align-items: start; flex-direction: column; }.audit-pagination > div { flex-wrap: wrap; }.card { padding: 19px; }.list-row { flex-wrap: wrap; }.list-row .row-main { flex: 1 1 55%; }.auth-layout { display: block; }.auth-story { display: none; }.auth-panel { min-height: 100vh; padding: 35px 22px; }.mobile-brand { display: flex; margin-bottom: 45px; }footer { padding: 16px; }footer span { display: none; } }
+.timeline-toolbar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+@media print {
+  body.printing-health-timeline { background: #fff; }
+  body.printing-health-timeline .sidebar,
+  body.printing-health-timeline .topbar,
+  body.printing-health-timeline .safety-banner,
+  body.printing-health-timeline footer,
+  body.printing-health-timeline .timeline-toolbar,
+  body.printing-health-timeline .timeline-filters { display: none !important; }
+  body.printing-health-timeline .workspace { display: block; }
+  body.printing-health-timeline .main-shell { display: block; }
+  body.printing-health-timeline .main-content { max-width: none; margin: 0; padding: 0; }
+  body.printing-health-timeline .timeline-card { padding: 0; border: 0; box-shadow: none; }
+  body.printing-health-timeline .timeline-entry {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    border: 0;
+    border-top: 1px solid #d5ddd7;
+    border-radius: 0;
+    background: #fff;
+  }
+}
