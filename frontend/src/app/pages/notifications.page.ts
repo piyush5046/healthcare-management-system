@@ -23,7 +23,7 @@ import { Notification } from '../core/models';
             @else if (notification.type === 'ALLERGY_REPORT_REVIEWED') { <a routerLink="/profile">View allergy report</a> }
             @else if (notification.type.startsWith('PRESCRIPTION_REFILL_') || notification.type === 'MEDICATION_DOSE_REPORTED' || notification.type === 'MEDICATION_DOSE_REVIEWED' || notification.type === 'MED_RECONCILIATION_REPORTED' || notification.type === 'MED_RECONCILIATION_REVIEWED') { <a routerLink="/medications">View medication activity</a> }
             @else if (notification.type === 'LAB_RESULT_FOLLOW_UP_REQUESTED') { <a routerLink="/doctor/lab-result-follow-ups">Review patient question</a> }
-            @else if (notification.type === 'REFERRAL_CREATED' || notification.type === 'REFERRAL_STATUS_CHANGED') { <a routerLink="/referrals">View referral status</a> }
+            @else if (notification.type === 'REFERRAL_CREATED' || notification.type === 'REFERRAL_STATUS_CHANGED' || notification.type === 'REFERRAL_OUTCOME_AVAILABLE') { <a routerLink="/referrals">View referral status</a> }
             @else if (notification.type === 'APPOINTMENT_BOOKED' || notification.type === 'APPOINTMENT_STATUS_CHANGED' || notification.type === 'APPOINTMENT_RESCHEDULED' || notification.type.startsWith('RESCHEDULE_REQUEST') || notification.type.startsWith('APPOINTMENT_REMINDER_') || notification.type === 'VISIT_SUMMARY_AVAILABLE' || notification.type === 'VISIT_FOLLOW_UP_REMINDER' || notification.type === 'LAB_RESULT_AVAILABLE' || notification.type === 'LAB_RESULT_FOLLOW_UP_RESPONDED' || notification.type === 'PRE_VISIT_INTAKE_AVAILABLE' || notification.type.startsWith('FOLLOW_UP_TASK_') || notification.type.startsWith('PREVENTIVE_CARE_')) {
               <a [routerLink]="['/appointments']" [queryParams]="{ appointmentId: notification.resourceId }">{{ notification.type === 'APPOINTMENT_RESCHEDULED' ? 'View rescheduling history' : notification.type.startsWith('RESCHEDULE_REQUEST') ? 'View rescheduling request' : notification.type === 'VISIT_SUMMARY_AVAILABLE' ? 'View visit summary' : notification.type === 'VISIT_FOLLOW_UP_REMINDER' ? 'View follow-up plan' : notification.type === 'LAB_RESULT_AVAILABLE' ? 'View lab result' : notification.type === 'LAB_RESULT_FOLLOW_UP_RESPONDED' ? 'View lab result follow-up' : notification.type === 'PRE_VISIT_INTAKE_AVAILABLE' ? 'Review pre-visit intake' : notification.type.startsWith('FOLLOW_UP_TASK_') ? 'View follow-up tasks' : notification.type.startsWith('PREVENTIVE_CARE_') ? 'View preventive-care item' : 'View appointment' }}</a>
             }
@@ -71,6 +71,7 @@ export class NotificationsPage implements OnInit {
       value === 'PRE_VISIT_INTAKE_AVAILABLE' ? 'A patient submitted or updated their pre-visit intake' :
       value === 'REFERRAL_CREATED' ? 'A specialist referral was created or assigned to your queue' :
       value === 'REFERRAL_STATUS_CHANGED' ? 'A specialist referral status was updated' :
+      value === 'REFERRAL_OUTCOME_AVAILABLE' ? 'A specialist referral outcome is available' :
       value === 'MEDICATION_DOSE_REPORTED' ? 'A patient reported medication activity' :
       value === 'MEDICATION_DOSE_REVIEWED' ? 'Your clinician reviewed a medication dose report' :
       value === 'MED_RECONCILIATION_REPORTED' ? 'A patient submitted a medication status update' :

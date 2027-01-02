@@ -16,6 +16,15 @@ public interface ReferralRepository extends JpaRepository<Referral, Long> {
 
     List<Referral> findByAppointmentPatientIdOrderByCreatedAtDescIdDesc(Long patientId, Pageable pageable);
 
+    @Query("select referral from Referral referral " +
+            "join fetch referral.appointment appointment " +
+            "join fetch appointment.patient " +
+            "join fetch appointment.doctor " +
+            "join fetch referral.receivingDoctor " +
+            "where appointment.doctor.user.id = :doctorUserId " +
+            "order by referral.createdAt desc, referral.id desc")
+    List<Referral> findForReferrerQueue(@Param("doctorUserId") Long doctorUserId, Pageable pageable);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select referral from Referral referral where referral.id = :id")
     Optional<Referral> findByIdForUpdate(@Param("id") Long id);

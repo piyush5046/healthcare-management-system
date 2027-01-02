@@ -21,7 +21,8 @@ public class Notification {
                        PREVENTIVE_CARE_ADDED, PREVENTIVE_CARE_STATUS_CHANGED,
                        MEDICATION_DOSE_REPORTED, MEDICATION_DOSE_REVIEWED,
                        MED_RECONCILIATION_REPORTED, MED_RECONCILIATION_REVIEWED,
-                       ALLERGY_REPORT_SUBMITTED, ALLERGY_REPORT_REVIEWED }
+                       ALLERGY_REPORT_SUBMITTED, ALLERGY_REPORT_REVIEWED,
+                       REFERRAL_OUTCOME_AVAILABLE }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
