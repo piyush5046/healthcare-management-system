@@ -199,6 +199,15 @@ links. If the activation page is refreshed, open the email link again.
 Existing doctor accounts remain active. Email ownership does not verify medical
 licensure. Use synthetic data only.
 
+The invitation list shows delivery as queued, sent, failed or unknown. Refresh
+the list to see updates; sent means SMTP accepted the message, not that it
+reached the inbox. Failed deliveries can be retried using Resend, which creates
+a new link and invalidates earlier ones. Delivery attempts are asynchronous,
+not a durable mail queue: after five minutes without a recorded result, or for
+invitations created before delivery tracking, the status is unknown. A mail
+server might still have accepted an unknown attempt, so use only the newest
+link after resending. Invitation secrets are not stored for automatic retries.
+
 Doctors must set and save weekly availability before patients can book.
 Schedules use the doctor's selected IANA time zone (UTC for existing doctors
 until changed), can have multiple non-overlapping ranges per day, and repeat
@@ -376,7 +385,9 @@ API endpoints (base URL `http://localhost:8080/api`):
 - `POST /doctors`: admin only, creates an inactive doctor and sends an invitation;
   body `{"email":"doctor@example.com","name":"Demo Doctor","specialization":"General"}`.
 - `GET /doctors/invitations`: admin only, lists pending, expired and revoked
-  invitations for inactive doctor accounts.
+  invitations for inactive doctor accounts, including `deliveryStatus`
+  (`QUEUED`, `SENT`, `FAILED`, or `UNKNOWN`). `SENT` indicates SMTP
+  acceptance, not delivery to the inbox.
 - `POST /doctors/invitations/{doctorId}/resend`: admin only, sends a new
   24-hour invitation and invalidates the previous link.
 - `DELETE /doctors/invitations/{doctorId}`: admin only, revokes the invitation

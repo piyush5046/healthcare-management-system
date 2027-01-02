@@ -1,11 +1,14 @@
 package com.healthcare.repository;
 
 import com.healthcare.entity.DoctorInvitation;
+import com.healthcare.entity.DoctorInvitation.DeliveryStatus;
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -18,4 +21,14 @@ public interface DoctorInvitationRepository extends JpaRepository<DoctorInvitati
     Optional<DoctorInvitation> findForUpdate(@Param("doctorId") Long doctorId);
 
     List<DoctorInvitation> findByDoctor_User_AccountActiveFalseOrderBySentAtDesc();
+
+    boolean existsByDoctor_IdAndTokenHashAndDeliveryStatusAndExpiresAtAfter(
+            Long doctorId, String tokenHash, DeliveryStatus status, Instant now);
+
+    @Modifying
+    @Query("UPDATE DoctorInvitation invitation SET invitation.deliveryStatus = :result "
+            + "WHERE invitation.doctor.id = :doctorId AND invitation.tokenHash = :tokenHash "
+            + "AND invitation.deliveryStatus = :queued")
+    int finishDelivery(@Param("doctorId") Long doctorId, @Param("tokenHash") String tokenHash,
+                       @Param("queued") DeliveryStatus queued, @Param("result") DeliveryStatus result);
 }

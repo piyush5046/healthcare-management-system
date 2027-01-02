@@ -14,10 +14,15 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.ArgumentMatchers.any;
+import static org.awaitility.Awaitility.await;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.healthcare.entity.AuditEvent;
+import com.healthcare.entity.DoctorInvitation.DeliveryStatus;
 import com.healthcare.entity.UserAccount;
 import com.healthcare.entity.Notification;
 import com.healthcare.repository.NotificationRepository;
@@ -26,10 +31,12 @@ import com.healthcare.repository.UserAccountRepository;
 import com.healthcare.service.AppointmentService;
 import com.healthcare.service.AppointmentReminderService;
 import com.healthcare.service.AppointmentWaitlistService;
+import com.healthcare.service.DoctorInvitationDeliveryService;
 import com.healthcare.service.FollowUpTaskReminderService;
 import com.healthcare.service.VisitFollowUpReminderService;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSender;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -87,6 +94,7 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     @Autowired AppointmentWaitlistService appointmentWaitlist;
     @Autowired FollowUpTaskReminderService followUpTaskReminders;
     @Autowired VisitFollowUpReminderService visitFollowUpReminders;
+    @Autowired DoctorInvitationDeliveryService invitationDelivery;
     @MockBean JavaMailSender mailSender;
 
     @BeforeEach
@@ -162,6 +170,49 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.name == 'Invited Clinician')]").isNotEmpty());
         send(post("/doctors/invitations/" + doctorId + "/resend"), admin, Map.of())
                 .andExpect(status().isConflict());
+    }
+
+    @Test
+    void invitationDeliveryReportsFailuresRetriesAndInterruptedAttempts() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        doThrow(new MailSendException("SMTP unavailable")).when(mailSender).send(any(SimpleMailMessage.class));
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "delivery-test@example.com", "name", "Delivery Doctor", "specialization", "General"))
+                .andExpect(status().isCreated())).path("id").asLong();
+        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> assertEquals("FAILED", jdbc.queryForObject(
+                "SELECT delivery_status FROM doctor_invitations WHERE doctor_id = ?", String.class, doctorId)));
+        mvc.perform(get("/doctors/invitations").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.doctorId == " + doctorId
+                        + " && @.deliveryStatus == 'FAILED')]").isNotEmpty());
+        String oldHash = jdbc.queryForObject("SELECT token_hash FROM doctor_invitations WHERE doctor_id = ?",
+                String.class, doctorId);
+
+        doNothing().when(mailSender).send(any(SimpleMailMessage.class));
+        send(post("/doctors/invitations/" + doctorId + "/resend"), admin, Map.of())
+                .andExpect(status().isOk()).andExpect(jsonPath("$.deliveryStatus").value("QUEUED"));
+        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> assertEquals("SENT", jdbc.queryForObject(
+                "SELECT delivery_status FROM doctor_invitations WHERE doctor_id = ?", String.class, doctorId)));
+        mvc.perform(get("/doctors/invitations").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.doctorId == " + doctorId
+                        + " && @.deliveryStatus == 'SENT')]").isNotEmpty());
+        String currentHash = jdbc.queryForObject("SELECT token_hash FROM doctor_invitations WHERE doctor_id = ?",
+                String.class, doctorId);
+        assertFalse(oldHash.equals(currentHash));
+        jdbc.update("UPDATE doctor_invitations SET delivery_status = 'QUEUED' WHERE doctor_id = ?", doctorId);
+        invitationDelivery.finish(doctorId, oldHash, DeliveryStatus.FAILED);
+        assertEquals("QUEUED", jdbc.queryForObject("SELECT delivery_status FROM doctor_invitations WHERE doctor_id = ?",
+                String.class, doctorId));
+        jdbc.update("UPDATE doctor_invitations SET sent_at = ? WHERE doctor_id = ?",
+                Timestamp.from(Instant.now().minusSeconds(301)), doctorId);
+        mvc.perform(get("/doctors/invitations").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.doctorId == " + doctorId
+                        + " && @.deliveryStatus == 'UNKNOWN')]").isNotEmpty());
+        mvc.perform(delete("/doctors/invitations/" + doctorId).header("Authorization", "Bearer " + admin))
+                .andExpect(status().isNoContent());
+        assertFalse(invitationDelivery.isCurrent(doctorId, currentHash));
+        invitationDelivery.finish(doctorId, currentHash, DeliveryStatus.SENT);
+        assertEquals("UNKNOWN", jdbc.queryForObject("SELECT delivery_status FROM doctor_invitations WHERE doctor_id = ?",
+                String.class, doctorId));
     }
 
     @Test
