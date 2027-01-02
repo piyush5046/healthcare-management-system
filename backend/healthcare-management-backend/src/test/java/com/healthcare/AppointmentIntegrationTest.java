@@ -2453,6 +2453,75 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         send(put("/doctors/me/availability"), doctor, Map.of("windows", windows)).andExpect(status().isOk());
     }
 
+    @Test
+    void patientsCanSubmitAndUpdatePreVisitIntakeForTheirAssignedDoctor() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("intake-patient@example.com");
+        register("intake-other-patient@example.com");
+        String patient = login("intake-patient@example.com", "patient-password-123");
+        String otherPatient = login("intake-other-patient@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "intake-doctor@example.com", "password", "intake-doctor-password-123",
+                "name", "Intake Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("intake-doctor@example.com", "intake-doctor-password-123");
+        body(send(post("/doctors"), admin, Map.of(
+                "email", "intake-other-doctor@example.com", "password", "intake-other-doctor-password-123",
+                "name", "Other Intake Doctor", "specialization", "General")).andExpect(status().isCreated()));
+        String otherDoctor = login("intake-other-doctor@example.com", "intake-other-doctor-password-123");
+        allowAllWeek(doctor);
+
+        Instant startsAt = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        long appointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String intakePath = "/appointments/" + appointmentId + "/pre-visit-intake";
+        mvc.perform(get(intakePath).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(intakePath).header("Authorization", "Bearer " + otherPatient))
+                .andExpect(status().isNotFound());
+        mvc.perform(get(intakePath).header("Authorization", "Bearer " + otherDoctor))
+                .andExpect(status().isNotFound());
+        send(put(intakePath), doctor, Map.of("visitReason", "Synthetic visit reason"))
+                .andExpect(status().isForbidden());
+        send(put(intakePath), patient, Map.of("visitReason", "  "))
+                .andExpect(status().isBadRequest());
+
+        send(put(intakePath), patient, Map.of(
+                "visitReason", "  Synthetic visit reason  ",
+                "recentUpdates", "  Synthetic recent update  ",
+                "accessibilityNeeds", "  Synthetic accessibility request  "))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.visitReason").value("Synthetic visit reason"))
+                .andExpect(jsonPath("$.recentUpdates").value("Synthetic recent update"))
+                .andExpect(jsonPath("$.accessibilityNeeds").value("Synthetic accessibility request"));
+        send(put(intakePath), patient, Map.of(
+                "visitReason", "Updated synthetic reason",
+                "recentUpdates", "",
+                "accessibilityNeeds", ""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.visitReason").value("Updated synthetic reason"))
+                .andExpect(jsonPath("$.recentUpdates").value(org.hamcrest.Matchers.nullValue()));
+        mvc.perform(get(intakePath).header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.visitReason").value("Updated synthetic reason"));
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.type == 'PRE_VISIT_INTAKE_AVAILABLE' && @.resourceId == "
+                        + appointmentId + ")]").isNotEmpty());
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE action='PRE_VISIT_INTAKE_SUBMITTED'",
+                Integer.class));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE action='PRE_VISIT_INTAKE_UPDATED'",
+                Integer.class));
+
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "COMPLETED"))
+                .andExpect(status().isOk());
+        send(put(intakePath), patient, Map.of("visitReason", "Too late to edit"))
+                .andExpect(status().isConflict());
+    }
+
     private ResultActions confirmTimeOff(String doctor, Map<String, Object> block, List<?> acknowledged) throws Exception {
         return send(post("/doctors/me/time-off"), doctor, Map.of("block", block, "acknowledged", acknowledged));
     }

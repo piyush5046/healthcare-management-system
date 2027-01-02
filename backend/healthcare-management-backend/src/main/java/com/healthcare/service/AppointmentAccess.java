@@ -42,6 +42,15 @@ public class AppointmentAccess {
         return appointment;
     }
 
+    public Appointment forPatientWrite(Long id, Authentication auth) {
+        Appointment appointment = appointments.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        if (!hasRole(auth, "PATIENT") || !appointment.getPatient().getId().equals(auth.getPrincipal())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+        return appointment;
+    }
+
     private boolean hasRole(Authentication auth, String role) {
         return auth.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_" + role));
     }

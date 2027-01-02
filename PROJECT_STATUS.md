@@ -3,7 +3,8 @@
 Early development. The backend supports patient registration and profiles,
 doctor account provisioning, doctor-time-zone weekly availability and time off,
 conflict review with patient in-app notices,
-appointments with patient rescheduling, confirmed-visit rescheduling requests,
+appointments with patient pre-visit intake and rescheduling, confirmed-visit
+rescheduling requests,
 no-show tracking, recorded rescheduling history and an appointment activity
 timeline, synthetic notes, prescriptions and refill requests, lab orders/results
 and follow-up tasks,

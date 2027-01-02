@@ -59,7 +59,8 @@ describe('appointment rescheduling', () => {
     select.value = earlySlot;
     select.dispatchEvent(new Event('change'));
     fixture.detectChanges();
-    root.querySelector('form')!.dispatchEvent(new Event('submit'));
+    root.querySelector<HTMLSelectElement>('select[name="rescheduleStartsAt"]')!
+      .closest('form')!.dispatchEvent(new Event('submit'));
     await fixture.whenStable();
     expect(api.patch).toHaveBeenCalledWith('/appointments/1/reschedule', { startsAt: earlySlot });
   });
@@ -78,7 +79,8 @@ describe('appointment rescheduling', () => {
     select.value = target;
     select.dispatchEvent(new Event('change'));
     fixture.detectChanges();
-    root.querySelector('form')!.dispatchEvent(new Event('submit'));
+    root.querySelector<HTMLSelectElement>('select[name="rescheduleStartsAt"]')!
+      .closest('form')!.dispatchEvent(new Event('submit'));
     await fixture.whenStable();
     fixture.detectChanges();
     expect(api.patch).toHaveBeenCalledWith('/appointments/1/reschedule', { startsAt: target });
@@ -101,7 +103,8 @@ describe('appointment rescheduling', () => {
     select.value = target;
     select.dispatchEvent(new Event('change'));
     fixture.detectChanges();
-    root.querySelector('form')!.dispatchEvent(new Event('submit'));
+    root.querySelector<HTMLSelectElement>('select[name="rescheduleStartsAt"]')!
+      .closest('form')!.dispatchEvent(new Event('submit'));
     await fixture.whenStable();
     fixture.detectChanges();
     expect(root.textContent).toContain('The slot or appointment has changed');
@@ -846,7 +849,8 @@ describe('appointment rescheduling', () => {
     select.value = target;
     select.dispatchEvent(new Event('change'));
     fixture.detectChanges();
-    root.querySelector('form')!.dispatchEvent(new Event('submit'));
+    root.querySelector<HTMLSelectElement>('select[name="rescheduleStartsAt"]')!
+      .closest('form')!.dispatchEvent(new Event('submit'));
     await vi.waitFor(() => {
       fixture.detectChanges();
       expect(root.textContent).toContain('Request sent. Your appointment stays unchanged');
@@ -926,5 +930,71 @@ describe('appointment rescheduling', () => {
     expect(api.post).toHaveBeenCalledWith('/appointments/1/reschedule-requests/7/decline', {});
     expect(root.textContent).toContain('DECLINED');
     expect(root.textContent).toContain('Request declined.');
+  });
+
+  it('lets a patient submit a pre-visit intake and shows it to the assigned doctor', async () => {
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([original]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
+      if (path === '/appointments/1/pre-visit-intake') return of(null);
+      return of([]);
+    });
+    const intake = {
+      appointmentId: 1,
+      visitReason: 'Synthetic visit reason',
+      recentUpdates: 'Synthetic updates',
+      accessibilityNeeds: null,
+      createdAt: '2090-01-01T10:00:00Z',
+      updatedAt: '2090-01-01T10:00:00Z',
+    };
+    api.put.mockReturnValue(of(intake));
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'View details')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(root.textContent).toContain('not automatically triaged');
+    const reason = root.querySelector<HTMLTextAreaElement>('textarea[name="visitReason"]')!;
+    reason.value = intake.visitReason;
+    reason.dispatchEvent(new Event('input'));
+    const updates = root.querySelector<HTMLTextAreaElement>('textarea[name="recentUpdates"]')!;
+    updates.value = intake.recentUpdates;
+    updates.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    reason.closest('form')!.dispatchEvent(new Event('submit'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.put).toHaveBeenCalledWith('/appointments/1/pre-visit-intake', {
+      visitReason: intake.visitReason,
+      recentUpdates: intake.recentUpdates,
+      accessibilityNeeds: '',
+    });
+    expect(root.textContent).toContain('Pre-visit intake saved.');
+
+    auth.account.mockReturnValue({ id: 3, role: 'DOCTOR' });
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([original]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
+      if (path === '/appointments/1/pre-visit-intake') return of(intake);
+      return of([]);
+    });
+    const doctorFixture = TestBed.createComponent(AppointmentsPage);
+    doctorFixture.detectChanges();
+    await doctorFixture.whenStable();
+    doctorFixture.detectChanges();
+    const doctorRoot: HTMLElement = doctorFixture.nativeElement;
+    Array.from(doctorRoot.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'View details')!.click();
+    await doctorFixture.whenStable();
+    doctorFixture.detectChanges();
+
+    expect(doctorRoot.textContent).toContain('Synthetic visit reason');
+    expect(doctorRoot.textContent).toContain('Synthetic updates');
+    expect(doctorRoot.querySelector('textarea[name="visitReason"]')).toBeNull();
   });
 });
