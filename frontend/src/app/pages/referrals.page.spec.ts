@@ -22,6 +22,7 @@ describe('referrals page', () => {
     status: 'REQUESTED',
     createdAt: '2030-01-01T10:00:00Z',
     updatedAt: '2030-01-01T10:00:00Z',
+    specialistAppointmentId: null,
     scheduledAt: null,
     completedAt: null,
     outcomeSummary: null,
@@ -52,6 +53,7 @@ describe('referrals page', () => {
   });
 
   it('shows patient referral progress and links to the referred specialist', async () => {
+    api.get.mockReturnValue(of([{ ...requested, status: 'ACCEPTED' }]));
     const fixture = TestBed.createComponent(ReferralsPage);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -61,9 +63,10 @@ describe('referrals page', () => {
     expect(api.get).toHaveBeenCalledWith('/patient/referrals');
     expect(root.textContent).toContain('Demo Specialist');
     expect(root.textContent).toContain('Synthetic referral reason');
-    expect(root.textContent).toContain('Requested');
+    expect(root.textContent).toContain('Accepted');
     const specialistLink = root.querySelector<HTMLAnchorElement>('a[href*="/doctors"]')!;
     expect(specialistLink.getAttribute('href')).toContain('doctorId=3');
+    expect(specialistLink.getAttribute('href')).toContain('referralId=12');
   });
 
   it('lets the receiving doctor accept a referral and continue its workflow', async () => {

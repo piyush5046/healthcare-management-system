@@ -11,6 +11,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -32,6 +33,9 @@ public class Referral {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "receiving_doctor_id", nullable = false, updatable = false)
     private Doctor receivingDoctor;
+    @OneToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "specialist_appointment_id", unique = true)
+    private Appointment specialistAppointment;
     @Column(nullable = false, length = 1000)
     private String reason;
     @Enumerated(EnumType.STRING)
@@ -62,6 +66,7 @@ public class Referral {
     public Long getId() { return id; }
     public Appointment getAppointment() { return appointment; }
     public Doctor getReceivingDoctor() { return receivingDoctor; }
+    public Appointment getSpecialistAppointment() { return specialistAppointment; }
     public String getReason() { return reason; }
     public Status getStatus() { return status; }
     public Instant getCreatedAt() { return createdAt; }
@@ -86,6 +91,25 @@ public class Referral {
             this.completedAt = transitionedAt;
             this.outcomeSummary = outcomeSummary;
         }
+        updatedAt = transitionedAt.truncatedTo(ChronoUnit.MICROS);
+    }
+
+    public void scheduleSpecialistVisit(Appointment appointment, Instant scheduledAt, Instant transitionedAt) {
+        status = Status.SCHEDULED;
+        specialistAppointment = appointment;
+        this.scheduledAt = scheduledAt;
+        updatedAt = transitionedAt.truncatedTo(ChronoUnit.MICROS);
+    }
+
+    public void rescheduleSpecialistVisit(Instant scheduledAt, Instant transitionedAt) {
+        this.scheduledAt = scheduledAt;
+        updatedAt = transitionedAt.truncatedTo(ChronoUnit.MICROS);
+    }
+
+    public void releaseSpecialistVisit(Instant transitionedAt) {
+        status = Status.ACCEPTED;
+        specialistAppointment = null;
+        scheduledAt = null;
         updatedAt = transitionedAt.truncatedTo(ChronoUnit.MICROS);
     }
 }

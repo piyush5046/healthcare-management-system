@@ -6,7 +6,8 @@ conflict review with patient in-app notices,
 appointments with patient pre-visit intake and rescheduling, confirmed-visit
 rescheduling requests,
 no-show tracking, recorded rescheduling history and an appointment activity
-timeline, specialist referral scheduling and completion summaries, synthetic
+timeline, specialist referral booking linked to scheduled appointments and
+rescheduling/cancellation, completion summaries, synthetic
 notes, prescriptions and refill requests, lab orders/results
 with patient acknowledgments, clarification requests and assigned-doctor
 response queue, specialist referrals with patient status tracking and receiving

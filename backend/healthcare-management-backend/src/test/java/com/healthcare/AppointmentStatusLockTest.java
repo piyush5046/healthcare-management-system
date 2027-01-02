@@ -14,6 +14,7 @@ import com.healthcare.repository.AppointmentRepository;
 import com.healthcare.repository.AppointmentRescheduleRepository;
 import com.healthcare.repository.AppointmentRescheduleRequestRepository;
 import com.healthcare.repository.DoctorRepository;
+import com.healthcare.repository.ReferralRepository;
 import com.healthcare.repository.UserAccountRepository;
 import com.healthcare.service.AppointmentAccess;
 import com.healthcare.service.AppointmentEmailService;
@@ -51,7 +52,8 @@ class AppointmentStatusLockTest {
                 List.of(new SimpleGrantedAuthority("ROLE_PATIENT")));
         AppointmentService service = new AppointmentService(appointments,
                 mock(AppointmentRescheduleRepository.class), mock(AppointmentRescheduleRequestRepository.class),
-                mock(AppointmentAccess.class), mock(DoctorRepository.class), mock(UserAccountRepository.class),
+                mock(AppointmentAccess.class), mock(DoctorRepository.class), mock(ReferralRepository.class),
+                mock(UserAccountRepository.class),
                 audit, mock(NotificationService.class), mock(AppointmentEmailService.class),
                 mock(AvailabilityService.class), mock(AppointmentWaitlistService.class),
                 mock(PlatformTransactionManager.class));
@@ -70,7 +72,8 @@ class AppointmentStatusLockTest {
             PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
             when(transactions.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
             AppointmentService service = new AppointmentService(appointments, mock(AppointmentRescheduleRepository.class),
-                    requests, mock(AppointmentAccess.class), doctors, mock(UserAccountRepository.class),
+                    requests, mock(AppointmentAccess.class), doctors, mock(ReferralRepository.class),
+                    mock(UserAccountRepository.class),
                     mock(AuditService.class), mock(NotificationService.class), mock(AppointmentEmailService.class),
                     mock(AvailabilityService.class),
                     waitlist, transactions);

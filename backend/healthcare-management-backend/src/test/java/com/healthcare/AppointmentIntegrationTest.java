@@ -926,6 +926,113 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
+    void acceptedReferralBookingKeepsVisitDateAndStatusSynchronized() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("referral-booking-patient@example.com");
+        register("referral-booking-other@example.com");
+        String patient = login("referral-booking-patient@example.com", "patient-password-123");
+        String otherPatient = login("referral-booking-other@example.com", "patient-password-123");
+        long patientId = users.findByEmail("referral-booking-patient@example.com").orElseThrow().getId();
+        long referrerDoctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "referral-booking-referrer@example.com", "password", "booking-referrer-password-123",
+                "name", "Referring Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        long specialistDoctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "referral-booking-specialist@example.com", "password", "booking-specialist-password-123",
+                "name", "Demo Specialist", "specialization", "Cardiology")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String referrer = login("referral-booking-referrer@example.com", "booking-referrer-password-123");
+        String specialist = login("referral-booking-specialist@example.com", "booking-specialist-password-123");
+        long referrerUserId = users.findByEmail("referral-booking-referrer@example.com").orElseThrow().getId();
+        allowAllWeek(referrer);
+        allowAllWeek(specialist);
+
+        Instant sourceVisit = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        long sourceAppointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", referrerDoctorId, "startsAt", sourceVisit.toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        send(patch("/appointments/" + sourceAppointmentId + "/status"), referrer, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        long referralId = body(send(post("/appointments/" + sourceAppointmentId + "/referrals"), referrer,
+                Map.of("receivingDoctorId", specialistDoctorId, "reason", "Synthetic referral reason"))
+                .andExpect(status().isCreated())).get("id").asLong();
+        String referralStatusPath = "/doctor/referrals/" + referralId + "/status";
+        String appointmentsPath = "/appointments";
+
+        Instant firstSlot = sourceVisit.plusSeconds(86_400);
+        Instant secondSlot = firstSlot.plusSeconds(1800);
+        Instant thirdSlot = secondSlot.plusSeconds(1800);
+        send(post(appointmentsPath), patient, Map.of(
+                "doctorId", specialistDoctorId, "startsAt", firstSlot.toString(), "referralId", referralId))
+                .andExpect(status().isConflict());
+        send(patch(referralStatusPath), specialist, Map.of("status", "ACCEPTED"))
+                .andExpect(status().isOk());
+        send(post(appointmentsPath), otherPatient, Map.of(
+                "doctorId", specialistDoctorId, "startsAt", firstSlot.toString(), "referralId", referralId))
+                .andExpect(status().isNotFound());
+        send(post(appointmentsPath), patient, Map.of(
+                "doctorId", referrerDoctorId, "startsAt", firstSlot.toString(), "referralId", referralId))
+                .andExpect(status().isNotFound());
+
+        JsonNode booked = body(send(post(appointmentsPath), patient, Map.of(
+                "doctorId", specialistDoctorId, "startsAt", firstSlot.toString(), "referralId", referralId))
+                .andExpect(status().isCreated()));
+        long specialistAppointmentId = booked.get("id").asLong();
+        mvc.perform(get("/patient/referrals").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("SCHEDULED"))
+                .andExpect(jsonPath("$[0].specialistAppointmentId").value(specialistAppointmentId))
+                .andExpect(jsonPath("$[0].scheduledAt").value(firstSlot.toString()));
+        send(post(appointmentsPath), patient, Map.of(
+                "doctorId", specialistDoctorId, "startsAt", secondSlot.toString(), "referralId", referralId))
+                .andExpect(status().isConflict());
+
+        send(patch("/appointments/" + specialistAppointmentId + "/reschedule"), patient,
+                Map.of("startsAt", secondSlot.toString())).andExpect(status().isOk());
+        mvc.perform(get("/patient/referrals").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].scheduledAt").value(secondSlot.toString()))
+                .andExpect(jsonPath("$[0].specialistAppointmentId").value(specialistAppointmentId));
+
+        send(patch("/appointments/" + specialistAppointmentId + "/status"), specialist,
+                Map.of("status", "CONFIRMED")).andExpect(status().isOk());
+        long rescheduleRequestId = body(send(post("/appointments/" + specialistAppointmentId
+                + "/reschedule-requests"), patient, Map.of("startsAt", thirdSlot.toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        send(post("/appointments/" + specialistAppointmentId + "/reschedule-requests/"
+                + rescheduleRequestId + "/accept"), specialist, Map.of())
+                .andExpect(status().isOk());
+        mvc.perform(get("/patient/referrals").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].scheduledAt").value(thirdSlot.toString()));
+
+        send(patch("/appointments/" + specialistAppointmentId + "/status"), patient,
+                Map.of("status", "CANCELLED")).andExpect(status().isOk());
+        mvc.perform(get("/patient/referrals").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("ACCEPTED"))
+                .andExpect(jsonPath("$[0].specialistAppointmentId").isEmpty())
+                .andExpect(jsonPath("$[0].scheduledAt").isEmpty());
+        mvc.perform(get("/doctor/referral-outbox").header("Authorization", "Bearer " + referrer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("ACCEPTED"));
+        long replacementAppointmentId = body(send(post(appointmentsPath), patient, Map.of(
+                "doctorId", specialistDoctorId, "startsAt", firstSlot.toString(), "referralId", referralId))
+                .andExpect(status().isCreated())).get("id").asLong();
+        mvc.perform(get("/patient/referrals").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("SCHEDULED"))
+                .andExpect(jsonPath("$[0].specialistAppointmentId").value(replacementAppointmentId));
+        send(patch("/appointments/" + replacementAppointmentId + "/status"), patient,
+                Map.of("status", "CANCELLED")).andExpect(status().isOk());
+        assertTrue(auditEvents.findByResourceTypeAndResourceIdOrderByIdAsc("REFERRAL", referralId).stream()
+                .anyMatch(event -> event.getAction().equals("REFERRAL_SPECIALIST_VISIT_RESCHEDULED")));
+        assertTrue(auditEvents.findByResourceTypeAndResourceIdOrderByIdAsc("REFERRAL", referralId).stream()
+                .anyMatch(event -> event.getAction().equals("REFERRAL_SPECIALIST_VISIT_CANCELLED")));
+        assertEquals(7, reminderCount(patientId, referralId, Notification.Type.REFERRAL_STATUS_CHANGED));
+        assertEquals(7, reminderCount(referrerUserId, referralId, Notification.Type.REFERRAL_STATUS_CHANGED));
+    }
+
+    @Test
     void specialistReferralsAreScopedAndProgressThroughAssignedDoctorQueue() throws Exception {
         String admin = login("admin@example.com", "admin-password-123");
         register("referral-patient@example.com");

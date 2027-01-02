@@ -5,11 +5,13 @@ import com.healthcare.entity.AppointmentReschedule;
 import com.healthcare.entity.AppointmentRescheduleRequest;
 import com.healthcare.entity.Doctor;
 import com.healthcare.entity.Notification;
+import com.healthcare.entity.Referral;
 import com.healthcare.entity.UserAccount;
 import com.healthcare.repository.AppointmentRepository;
 import com.healthcare.repository.AppointmentRescheduleRepository;
 import com.healthcare.repository.AppointmentRescheduleRequestRepository;
 import com.healthcare.repository.DoctorRepository;
+import com.healthcare.repository.ReferralRepository;
 import com.healthcare.repository.UserAccountRepository;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -33,6 +35,7 @@ public class AppointmentService {
     private final AppointmentRescheduleRequestRepository requests;
     private final AppointmentAccess access;
     private final DoctorRepository doctors;
+    private final ReferralRepository referrals;
     private final UserAccountRepository users;
     private final AuditService audit;
     private final NotificationService notifications;
@@ -43,7 +46,8 @@ public class AppointmentService {
 
     public AppointmentService(AppointmentRepository appointments, AppointmentRescheduleRepository reschedules,
                               AppointmentRescheduleRequestRepository requests,
-                              AppointmentAccess access, DoctorRepository doctors, UserAccountRepository users,
+                              AppointmentAccess access, DoctorRepository doctors, ReferralRepository referrals,
+                              UserAccountRepository users,
                               AuditService audit, NotificationService notifications, AppointmentEmailService emails,
                               AvailabilityService availability,
                               AppointmentWaitlistService waitlist,
@@ -53,6 +57,7 @@ public class AppointmentService {
         this.requests = requests;
         this.access = access;
         this.doctors = doctors;
+        this.referrals = referrals;
         this.users = users;
         this.audit = audit;
         this.notifications = notifications;
@@ -90,13 +95,36 @@ public class AppointmentService {
 
     @Transactional
     public AppointmentResponse book(Long patientId, Long doctorId, Instant startsAt) {
+        return book(patientId, doctorId, startsAt, null);
+    }
+
+    @Transactional
+    public AppointmentResponse book(Long patientId, Long doctorId, Instant startsAt, Long referralId) {
         validateSlot(startsAt);
         Doctor doctor = doctors.findByIdForUpdate(doctorId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         validateSlot(startsAt);
+        Referral referral = null;
+        if (referralId != null) {
+            referral = referrals.findByIdForUpdate(referralId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+            if (!referral.getAppointment().getPatient().getId().equals(patientId)
+                    || !referral.getReceivingDoctor().getId().equals(doctorId)) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+            }
+            if (referral.getStatus() != Referral.Status.ACCEPTED) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Only accepted referrals can be booked with the specialist");
+            }
+        }
         requireAvailableSlot(doctorId, startsAt);
         UserAccount patient = users.findById(patientId).orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
         Appointment appointment = appointments.save(new Appointment(patient, doctor, startsAt));
+        if (referral != null) {
+            referral.scheduleSpecialistVisit(appointment, startsAt, Instant.now());
+            audit.record(patientId, "REFERRAL_SPECIALIST_VISIT_BOOKED", "REFERRAL", referral.getId());
+            notifyReferralParticipants(referral);
+        }
         audit.record(patientId, "APPOINTMENT_BOOKED", "APPOINTMENT", appointment.getId());
         notifications.send(patientId, Notification.Type.APPOINTMENT_BOOKED, appointment.getId());
         notifications.send(doctor.getUser().getId(), Notification.Type.APPOINTMENT_BOOKED, appointment.getId());
@@ -169,6 +197,7 @@ public class AppointmentService {
             reschedules.save(new AppointmentReschedule(appointment, patientId, appointment.getPatient().getRole(),
                     previousStartsAt, startsAt));
             appointment.setStartsAt(startsAt);
+            updateLinkedReferralSchedule(appointment, startsAt, patientId);
             waitlist.notifySlotAvailable(doctorId, previousStartsAt);
             audit.record(patientId, "APPOINTMENT_RESCHEDULED", "APPOINTMENT", id);
             notifications.send(patientId, Notification.Type.APPOINTMENT_RESCHEDULED, id);
@@ -246,6 +275,7 @@ public class AppointmentService {
             reschedules.save(new AppointmentReschedule(appointment, doctorUserId, doctor.getUser().getRole(),
                     previousStartsAt, startsAt));
             appointment.setStartsAt(startsAt);
+            updateLinkedReferralSchedule(appointment, startsAt, doctorUserId);
             waitlist.notifySlotAvailable(doctorId, previousStartsAt);
             request.resolve(AppointmentRescheduleRequest.Status.ACCEPTED);
             audit.record(doctorUserId, "APPOINTMENT_RESCHEDULED", "APPOINTMENT", id);
@@ -366,6 +396,7 @@ public class AppointmentService {
         }
         appointment.setStatus(next);
         if (next == Appointment.Status.CANCELLED) {
+            releaseLinkedReferralBooking(appointment, userId);
             waitlist.notifySlotAvailable(appointment.getDoctor().getId(), appointment.getStartsAt());
         }
         if (next == Appointment.Status.CANCELLED || next == Appointment.Status.IN_PROGRESS
@@ -382,6 +413,30 @@ public class AppointmentService {
         UserAccount recipientAccount = patient ? appointment.getDoctor().getUser() : appointment.getPatient();
         emails.sendStatusChanged(recipientAccount, id, appointment.getStartsAt(), next);
         return AppointmentResponse.from(appointment);
+    }
+
+    private void updateLinkedReferralSchedule(Appointment appointment, Instant startsAt, Long actorId) {
+        referrals.findBySpecialistAppointmentIdForUpdate(appointment.getId()).ifPresent(referral -> {
+            referral.rescheduleSpecialistVisit(startsAt, Instant.now());
+            audit.record(actorId, "REFERRAL_SPECIALIST_VISIT_RESCHEDULED", "REFERRAL", referral.getId());
+            notifyReferralParticipants(referral);
+        });
+    }
+
+    private void releaseLinkedReferralBooking(Appointment appointment, Long actorId) {
+        referrals.findBySpecialistAppointmentIdForUpdate(appointment.getId()).ifPresent(referral -> {
+            referral.releaseSpecialistVisit(Instant.now());
+            audit.record(actorId, "REFERRAL_SPECIALIST_VISIT_CANCELLED", "REFERRAL", referral.getId());
+            notifyReferralParticipants(referral);
+        });
+    }
+
+    private void notifyReferralParticipants(Referral referral) {
+        Appointment sourceAppointment = referral.getAppointment();
+        notifications.send(sourceAppointment.getPatient().getId(),
+                Notification.Type.REFERRAL_STATUS_CHANGED, referral.getId());
+        notifications.send(sourceAppointment.getDoctor().getUser().getId(),
+                Notification.Type.REFERRAL_STATUS_CHANGED, referral.getId());
     }
 
     private boolean hasRole(Authentication auth, String role) {

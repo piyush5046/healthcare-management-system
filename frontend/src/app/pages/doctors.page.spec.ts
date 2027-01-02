@@ -60,13 +60,40 @@ describe('available appointment slots', () => {
   });
 
   it('preselects a referred specialist from the directory link', async () => {
-    route.snapshot.queryParamMap.get.mockReturnValue('2');
+    route.snapshot.queryParamMap.get.mockImplementation((key: string) => key === 'doctorId' ? '2' : null);
     const fixture = TestBed.createComponent(DoctorsPage);
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
 
     expect(api.get).toHaveBeenCalledWith('/doctors/2/slots?date=2090-01-02');
+  });
+
+  it('books the selected specialist slot with the accepted referral id', async () => {
+    route.snapshot.queryParamMap.get.mockImplementation((key: string) =>
+      key === 'doctorId' ? '2' : key === 'referralId' ? '12' : null);
+    const fixture = TestBed.createComponent(DoctorsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const root: HTMLElement = fixture.nativeElement;
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(root.querySelector('select[name="startsAt"]')).not.toBeNull();
+    });
+    const select = root.querySelector<HTMLSelectElement>('select[name="startsAt"]')!;
+    select.value = '2090-01-02T10:00:00Z';
+    select.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    root.querySelector('form')!.dispatchEvent(new Event('submit'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.post).toHaveBeenCalledWith('/appointments', {
+      doctorId: 2, startsAt: '2090-01-02T10:00:00Z', referralId: 12,
+    });
+    expect(root.textContent).toContain('Specialist visit booked and referral scheduled.');
   });
 
   it('books a displayed slot and refreshes the list', async () => {

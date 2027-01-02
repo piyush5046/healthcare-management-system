@@ -29,6 +29,11 @@ public interface ReferralRepository extends JpaRepository<Referral, Long> {
     @Query("select referral from Referral referral where referral.id = :id")
     Optional<Referral> findByIdForUpdate(@Param("id") Long id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select referral from Referral referral " +
+            "where referral.specialistAppointment.id = :appointmentId")
+    Optional<Referral> findBySpecialistAppointmentIdForUpdate(@Param("appointmentId") Long appointmentId);
+
     @Query("select referral from Referral referral " +
             "join fetch referral.appointment appointment " +
             "join fetch appointment.doctor " +

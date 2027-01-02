@@ -28,7 +28,8 @@ public class ReferralService {
                                    Long referringDoctorId, String referringDoctorName,
                                    Long receivingDoctorId, String receivingDoctorName,
                                    String receivingSpecialization, String reason, Status status,
-                                   Instant createdAt, Instant updatedAt, Instant scheduledAt,
+                                   Instant createdAt, Instant updatedAt, Long specialistAppointmentId,
+                                   Instant scheduledAt,
                                    Instant completedAt, String outcomeSummary) {
         static ReferralResponse from(Referral referral) {
             Appointment appointment = referral.getAppointment();
@@ -38,6 +39,7 @@ public class ReferralService {
                     appointment.getPatient().getId(), referringDoctor.getId(), referringDoctor.getName(),
                     receivingDoctor.getId(), receivingDoctor.getName(), receivingDoctor.getSpecialization(),
                     referral.getReason(), referral.getStatus(), referral.getCreatedAt(), referral.getUpdatedAt(),
+                    referral.getSpecialistAppointment() == null ? null : referral.getSpecialistAppointment().getId(),
                     referral.getScheduledAt(), referral.getCompletedAt(), referral.getOutcomeSummary());
         }
     }

@@ -91,6 +91,7 @@ export interface Referral {
   status: ReferralStatus;
   createdAt: string;
   updatedAt: string;
+  specialistAppointmentId: number | null;
   scheduledAt: string | null;
   completedAt: string | null;
   outcomeSummary: string | null;

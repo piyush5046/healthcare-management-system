@@ -25,7 +25,14 @@ import { Referral, ReferralStatus } from '../core/models';
             @if (referral.scheduledAt) { <p><strong>Specialist visit scheduled:</strong> {{ referral.scheduledAt | date:'medium' }}</p> }
             @if (referral.outcomeSummary) { <div class="detail-section"><strong>Specialist outcome summary</strong><p class="preserve-lines">{{ referral.outcomeSummary }}</p></div> }
             <small>Updated {{ referral.updatedAt | date:'medium' }}</small>
-            <div class="actions"><a class="text-link" [routerLink]="['/appointments']" [queryParams]="{ appointmentId: referral.sourceAppointmentId }">View referring visit →</a>@if (referral.status === 'REQUESTED' || referral.status === 'ACCEPTED') { <a class="text-link" [routerLink]="['/doctors']" [queryParams]="{ doctorId: referral.receivingDoctorId }">Book with specialist →</a> }</div>
+            <div class="actions">
+              <a class="text-link" [routerLink]="['/appointments']" [queryParams]="{ appointmentId: referral.sourceAppointmentId }">View referring visit →</a>
+              @if (referral.specialistAppointmentId) {
+                <a class="text-link" [routerLink]="['/appointments']" [queryParams]="{ appointmentId: referral.specialistAppointmentId }">View specialist appointment →</a>
+              } @else if (referral.status === 'ACCEPTED') {
+                <a class="text-link" [routerLink]="['/doctors']" [queryParams]="{ doctorId: referral.receivingDoctorId, referralId: referral.id }">Book specialist visit →</a>
+              }
+            </div>
           </article>
         }
       </section>
