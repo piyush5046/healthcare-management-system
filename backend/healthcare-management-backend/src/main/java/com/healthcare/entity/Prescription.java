@@ -26,6 +26,7 @@ public class Prescription {
         this.instructions = instructions;
     }
     public Long getId() { return id; }
+    public Appointment getAppointment() { return appointment; }
     public String getMedication() { return medication; }
     public String getDosage() { return dosage; }
     public String getInstructions() { return instructions; }

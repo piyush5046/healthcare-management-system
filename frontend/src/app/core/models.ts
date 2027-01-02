@@ -159,6 +159,36 @@ export interface VisitSummary {
   updatedAt: string;
 }
 export interface Prescription { id: number; medication: string; dosage: string; instructions: string }
+export type RefillRequestStatus = 'PENDING' | 'APPROVED' | 'DECLINED';
+export interface RefillRequest {
+  id: number;
+  status: RefillRequestStatus;
+  patientNote: string | null;
+  doctorNote: string | null;
+  requestedAt: string;
+  reviewedAt: string | null;
+}
+export interface PatientPrescription {
+  prescriptionId: number;
+  appointmentId: number;
+  doctorName: string;
+  medication: string;
+  dosage: string;
+  instructions: string;
+  canRequestRefill: boolean;
+  refillRequests: RefillRequest[];
+}
+export interface DoctorRefillRequest {
+  id: number;
+  prescriptionId: number;
+  appointmentId: number;
+  patientId: number;
+  medication: string;
+  dosage: string;
+  instructions: string;
+  patientNote: string | null;
+  requestedAt: string;
+}
 export interface Invoice {
   id: number;
   appointmentId: number;
