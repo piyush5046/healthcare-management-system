@@ -25,6 +25,8 @@ describe('notifications page', () => {
       { id: 5, type: 'MEDICATION_DOSE_REVIEWED', resourceId: 11, createdAt: '2030-01-05T10:00:00Z', readAt: null },
       { id: 6, type: 'MED_RECONCILIATION_REPORTED', resourceId: 12, createdAt: '2030-01-06T10:00:00Z', readAt: null },
       { id: 7, type: 'MED_RECONCILIATION_REVIEWED', resourceId: 13, createdAt: '2030-01-07T10:00:00Z', readAt: null },
+      { id: 8, type: 'ALLERGY_REPORT_SUBMITTED', resourceId: 14, createdAt: '2030-01-08T10:00:00Z', readAt: null },
+      { id: 9, type: 'ALLERGY_REPORT_REVIEWED', resourceId: 15, createdAt: '2030-01-09T10:00:00Z', readAt: null },
     ]));
     const fixture = TestBed.createComponent(NotificationsPage);
     fixture.detectChanges();
@@ -38,7 +40,8 @@ describe('notifications page', () => {
     expect(Array.from(root.querySelectorAll('a')).map(link => link.textContent?.trim()))
       .toEqual(['View appointment', 'View appointment', 'View waitlist',
         'View medication activity', 'View medication activity',
-        'View medication activity', 'View medication activity']);
+        'View medication activity', 'View medication activity',
+        'Review allergy report', 'View allergy report']);
     expect(root.textContent).toContain('A patient reported medication activity');
     expect(root.textContent).toContain('Medication dose #10');
     expect(root.textContent).toContain('Your clinician reviewed a medication dose report');
@@ -47,6 +50,10 @@ describe('notifications page', () => {
     expect(root.textContent).toContain('Your clinician reviewed your medication status update');
     expect(root.textContent).toContain('Medication status #12');
     expect(root.textContent).toContain('Medication status #13');
+    expect(root.textContent).toContain('A patient submitted an allergy report for your review');
+    expect(root.textContent).toContain('Your clinician reviewed your allergy report');
+    expect(root.textContent).toContain('Allergy report #14');
+    expect(root.textContent).toContain('Allergy report #15');
   });
 
   it('labels and links appointment lifecycle notifications', async () => {

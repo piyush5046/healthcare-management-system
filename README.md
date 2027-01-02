@@ -16,6 +16,10 @@ incorrect.
 - Authenticated account details and a patient-owned profile.
 - Patient-managed synthetic allergy and condition history, visible only to the
   assigned doctor before an upcoming appointment.
+- Patient-submitted allergy corrections or questions routed only to a doctor
+  with active patient-granted access. Reports preserve the prior list; an
+  explicit clinician confirmation saves the clinician-reviewed list and notifies
+  the patient.
 - Appointment-linked patient pre-visit intake with editable visit reasons,
   patient-provided updates, assigned-doctor review and audited access.
 - Admin-created doctor accounts and a doctor directory.

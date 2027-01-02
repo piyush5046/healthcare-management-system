@@ -11,16 +11,27 @@ describe('patient medical history', () => {
     id: 9, doctorId: 5, doctorName: 'Dr. Demo', grantedAt: '2027-01-01T10:00:00Z',
     expiresAt: '2027-01-31T10:00:00Z', revokedAt: null, status: 'ACTIVE',
   };
+  const allergyReport = {
+    id: 11, patientId: 1, doctorId: 5, doctorName: 'Dr. Demo', reportType: 'MISSING',
+    allergen: 'Latex', patientDetails: 'Please review', allergiesAtReport: 'Penicillin',
+    reportedAt: '2027-01-02T10:00:00Z', clinicianDecision: null, clinicianNote: null,
+    clinicianConfirmedAllergies: null, reviewedAt: null,
+  };
+  let patientGrants: typeof grant[] = [];
 
   beforeEach(() => {
+    patientGrants = [];
     api.get.mockReset().mockImplementation((path: string) => {
       if (path === '/patients/me') return of({ id: 1, name: 'Demo Patient', phone: null });
-      if (path === '/patients/me/medical-history/access-grants') return of([]);
+      if (path === '/patients/me/medical-history/access-grants') return of(patientGrants);
       if (path === '/doctors') return of([{ id: 5, name: 'Dr. Demo', specialization: 'General' }]);
+      if (path === '/patients/me/medical-history/allergy-reconciliation') return of([]);
       return of({ allergies: 'Penicillin', conditions: 'Asthma' });
     });
     api.put.mockReset().mockReturnValue(of({ allergies: 'Penicillin', conditions: 'Asthma' }));
-    api.post.mockReset().mockReturnValue(of(grant));
+    api.post.mockReset().mockImplementation((path: string) => path.includes('allergy-reconciliation')
+      ? of(allergyReport)
+      : of(grant));
     api.delete.mockReset().mockReturnValue(of(undefined));
     TestBed.configureTestingModule({
       imports: [ProfilePage],
@@ -92,5 +103,40 @@ describe('patient medical history', () => {
     fixture.detectChanges();
     expect(api.delete).toHaveBeenCalledWith('/patients/me/medical-history/access-grants/9');
     expect(root.textContent).toContain('Access to Dr. Demo was revoked.');
+  });
+
+  it('sends allergy reports only to a doctor with active access without changing the existing list', async () => {
+    patientGrants = [grant];
+    const fixture = TestBed.createComponent(ProfilePage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const root: HTMLElement = fixture.nativeElement;
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(root.querySelector<HTMLSelectElement>('select[name="allergyDoctorId"]')).not.toBeNull();
+    });
+    const doctor = root.querySelector<HTMLSelectElement>('select[name="allergyDoctorId"]')!;
+    doctor.selectedIndex = 1;
+    doctor.dispatchEvent(new Event('change'));
+    const allergen = root.querySelector<HTMLInputElement>('input[name="allergen"]')!;
+    allergen.value = 'Latex';
+    allergen.dispatchEvent(new Event('input'));
+    const details = root.querySelector<HTMLTextAreaElement>('textarea[name="allergyReportDetails"]')!;
+    details.value = 'Please review';
+    details.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    root.querySelector<HTMLFormElement>('form.allergy-report-form')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.post).toHaveBeenCalledWith('/patients/me/medical-history/allergy-reconciliation', {
+      doctorId: 5, reportType: 'MISSING', allergen: 'Latex', details: 'Please review',
+    });
+    expect(root.querySelector<HTMLTextAreaElement>('textarea[name="allergies"]')!.value).toBe('Penicillin');
+    expect(root.textContent).toContain('Your allergy report was sent to the selected doctor.');
+    expect(root.textContent).toContain('Awaiting clinician review');
   });
 });

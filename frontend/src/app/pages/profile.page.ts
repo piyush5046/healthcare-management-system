@@ -5,7 +5,9 @@ import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { AuthService } from '../core/auth.service';
-import { Doctor, PatientMedicalHistory, PatientMedicalHistoryAccessGrant, PatientProfile } from '../core/models';
+import {
+  AllergyReconciliationReport, Doctor, PatientMedicalHistory, PatientMedicalHistoryAccessGrant, PatientProfile,
+} from '../core/models';
 
 @Component({
   imports: [CommonModule, FormsModule],
@@ -34,6 +36,59 @@ import { Doctor, PatientMedicalHistory, PatientMedicalHistoryAccessGrant, Patien
           <small class="form-help">Each field is limited to 2000 characters. Leave a field blank to clear it.</small>
           <button class="button primary" type="submit" [disabled]="historyBusy()">{{ historyBusy() ? 'Saving…' : 'Save medical history' }}</button>
         </form>
+      }
+    </section>
+    <section class="card narrow-card medical-history-card">
+      <div class="eyebrow">PATIENT-REPORTED</div><h2>Allergy reconciliation</h2>
+      <p class="muted">Send a missing, incorrect, or uncertain allergy report to a doctor with active access. Reports do not change your allergy list; only a doctor’s explicit confirmation can save an updated list.</p>
+      @if (allergyReportError()) { <div class="notice error" role="alert">{{ allergyReportError() }}</div> }
+      @if (allergyReportSuccess()) { <div class="notice success" role="status">{{ allergyReportSuccess() }}</div> }
+      @if (activeGrants().length === 0) {
+        <div class="empty"><strong>No doctor has active access</strong><p>Grant a doctor access before sending an allergy report.</p></div>
+      } @else {
+        <form #allergyReportForm="ngForm" class="form-stack allergy-report-form" (ngSubmit)="reportAllergy()">
+          <label>Doctor with active access
+            <select name="allergyDoctorId" required [(ngModel)]="selectedAllergyDoctorId">
+              <option [ngValue]="null" disabled>Select a doctor</option>
+              @for (grant of activeGrants(); track grant.id) {
+                <option [ngValue]="grant.doctorId">{{ grant.doctorName }}</option>
+              }
+            </select>
+          </label>
+          <label>Report type
+            <select name="allergyReportType" required [(ngModel)]="allergyReportType">
+              <option value="MISSING">Missing allergy</option>
+              <option value="CORRECTION">Incorrect allergy information</option>
+              <option value="UNSURE">Unsure about an allergy</option>
+            </select>
+          </label>
+          <label>Allergen<input name="allergen" required maxlength="200" [(ngModel)]="allergen"
+                               placeholder="Enter the allergy you want reviewed"></label>
+          <label>Details <span class="optional">Optional</span>
+            <textarea name="allergyReportDetails" maxlength="500" rows="3" [(ngModel)]="allergyReportDetails"
+                      placeholder="Add context for your doctor"></textarea>
+          </label>
+          <button class="button primary" type="submit"
+                  [disabled]="allergyReportForm.invalid || allergyReportBusy()">
+            {{ allergyReportBusy() ? 'Sending…' : 'Send allergy report' }}
+          </button>
+        </form>
+      }
+      @if (allergyReportsLoading()) { <div class="loading">Loading allergy reports…</div> }
+      @else if (allergyReports().length === 0) {
+        <div class="empty"><strong>No allergy reports</strong><p>Reports and clinician decisions will appear here.</p></div>
+      }
+      @for (report of allergyReports(); track report.id) {
+        <div class="detail-section">
+          <strong>{{ report.allergen }} · {{ report.reportType.toLowerCase() }}</strong>
+          <small>Sent to {{ report.doctorName }} · {{ report.reportedAt | date:'medium' }}</small>
+          @if (report.patientDetails) { <p class="preserve-lines">{{ report.patientDetails }}</p> }
+          <p>{{ report.clinicianDecision ? decisionLabel(report.clinicianDecision) : 'Awaiting clinician review' }}</p>
+          @if (report.clinicianNote) { <p class="preserve-lines"><strong>Clinician note:</strong> {{ report.clinicianNote }}</p> }
+          @if (report.clinicianDecision === 'CONFIRMED') {
+            <p>Clinician-confirmed allergy list: {{ report.clinicianConfirmedAllergies || 'None recorded' }}</p>
+          }
+        </div>
       }
     </section>
     <section class="card narrow-card medical-history-card">
@@ -99,16 +154,72 @@ export class ProfilePage implements OnInit {
   protected readonly sharingSuccess = signal('');
   protected readonly doctors = signal<Doctor[]>([]);
   protected readonly grants = signal<PatientMedicalHistoryAccessGrant[]>([]);
+  protected readonly allergyReports = signal<AllergyReconciliationReport[]>([]);
+  protected readonly allergyReportsLoading = signal(true);
+  protected readonly allergyReportBusy = signal(false);
+  protected readonly allergyReportError = signal('');
+  protected readonly allergyReportSuccess = signal('');
   protected name = '';
   protected phone = '';
   protected allergies = '';
   protected conditions = '';
   protected selectedDoctorId: number | null = null;
   protected durationDays = 30;
+  protected selectedAllergyDoctorId: number | null = null;
+  protected allergyReportType: AllergyReconciliationReport['reportType'] = 'MISSING';
+  protected allergen = '';
+  protected allergyReportDetails = '';
 
   async ngOnInit(): Promise<void> {
-    await Promise.all([this.loadProfile(), this.loadMedicalHistory(), this.loadSharing()]);
+    await Promise.all([
+      this.loadProfile(), this.loadMedicalHistory(), this.loadSharing(), this.loadAllergyReports(),
+    ]);
     this.loading.set(false);
+  }
+  protected activeGrants(): PatientMedicalHistoryAccessGrant[] {
+    return this.grants().filter(grant => grant.status === 'ACTIVE');
+  }
+  private async loadAllergyReports(): Promise<void> {
+    this.allergyReportsLoading.set(true);
+    this.allergyReportError.set('');
+    try {
+      this.allergyReports.set(await firstValueFrom(
+        this.api.get<AllergyReconciliationReport[]>('/patients/me/medical-history/allergy-reconciliation'),
+      ));
+    } catch (error: unknown) {
+      this.allergyReportError.set(errorMessage(error));
+    } finally {
+      this.allergyReportsLoading.set(false);
+    }
+  }
+  protected async reportAllergy(): Promise<void> {
+    if (this.selectedAllergyDoctorId === null || !this.allergen.trim()) return;
+    this.allergyReportBusy.set(true);
+    this.allergyReportError.set('');
+    this.allergyReportSuccess.set('');
+    try {
+      const report = await firstValueFrom(this.api.post<AllergyReconciliationReport>(
+        '/patients/me/medical-history/allergy-reconciliation',
+        {
+          doctorId: this.selectedAllergyDoctorId,
+          reportType: this.allergyReportType,
+          allergen: this.allergen.trim(),
+          details: this.allergyReportDetails.trim() || null,
+        },
+      ));
+      this.allergyReports.update(reports => [report, ...reports]);
+      this.allergyReportSuccess.set('Your allergy report was sent to the selected doctor.');
+      this.allergen = '';
+      this.allergyReportDetails = '';
+    } catch (error: unknown) {
+      this.allergyReportError.set(errorMessage(error));
+    } finally {
+      this.allergyReportBusy.set(false);
+    }
+  }
+  protected decisionLabel(decision: NonNullable<AllergyReconciliationReport['clinicianDecision']>): string {
+    return decision === 'CONFIRMED' ? 'Confirmed' :
+      decision === 'NOT_CONFIRMED' ? 'Not confirmed' : 'Follow-up required';
   }
   private async loadProfile(): Promise<void> {
     try {
