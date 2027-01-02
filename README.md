@@ -28,6 +28,8 @@ incorrect.
   assigned doctor, with patient alerts and audited result publication/corrections.
 - Doctor-authored follow-up tasks for completed visits, with due-date reminders;
   patients can mark them complete or request help, and doctors can reopen them.
+- Patient medication list with synthetic prescription refill requests; the
+  prescribing doctor can approve or decline each request with a note.
 - Patient care overview with upcoming appointments, recent lab results and visit
   summaries, plus open tasks; doctors get a queue of tasks needing help or overdue.
 - Doctor-managed weekly availability in an IANA time zone, date-specific time off, and a
@@ -367,6 +369,17 @@ API endpoints (base URL `http://localhost:8080/api`):
 - `GET /doctor/follow-up-task-queue`: doctor only; returns up to 50 tasks for
   the assigned doctor's patients that are marked `NEEDS_HELP` or still `OPEN`
   after their UTC due date. Results are scoped to the signed-in doctor.
+- `GET /patient/medications`: patient only; returns up to 100 prescriptions
+  from the signed-in patient's visits with refill request history.
+- `POST /patient/prescriptions/{prescriptionId}/refill-requests`: owning patient
+  only, for a prescription from a completed visit; accepts an optional note up
+  to 500 characters. A pending request for the same prescription prevents another.
+- `GET /doctor/refill-requests`: doctor only; returns up to 100 pending requests
+  for that doctor's patients.
+- `PATCH /doctor/refill-requests/{requestId}`: assigned doctor only; accepts
+  `{"status":"APPROVED","note":"Optional synthetic review note"}` or
+  `{"status":"DECLINED","note":"Optional synthetic review note"}`. Decisions are
+  audited and notify the patient.
 - `POST /appointments/{id}/check-in`: owning patient only; check in to a scheduled
   or confirmed visit from 30 minutes before through 30 minutes after its start.
   Repeated check-in requests are idempotent. The assigned doctor receives an
@@ -428,6 +441,8 @@ API endpoints (base URL `http://localhost:8080/api`):
   `{"medication":"Demo medication","dosage":"Demo dosage","instructions":"Synthetic example"}`.
 - `GET /appointments/{id}/prescriptions`: available to the appointment's
   patient and assigned doctor only.
+- Medication refill requests are demo workflow records only. Approval does not
+  create, renew, or authorize a prescription and is not medical advice.
 - `POST /appointments/{id}/lab-orders`: assigned doctor only, after confirmation
   or while a visit is in progress or completed; body
   `{"testName":"Synthetic panel","instructions":"Synthetic instructions"}`.

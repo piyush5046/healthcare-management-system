@@ -12,12 +12,14 @@ import { WaitlistPage } from './pages/waitlist.page';
 import { ReviewModerationPage } from './pages/review-moderation.page';
 import { DoctorReviewsPage } from './pages/doctor-reviews.page';
 import { AccountSecurityPage } from './pages/account-security.page';
+import { MedicationsPage } from './pages/medications.page';
 
 export const routes: Routes = [
   { path: 'login', component: AuthPage },
   { path: '', component: OverviewPage, canActivate: [authGuard] },
   { path: 'doctors', component: DoctorsPage, canActivate: [authGuard] },
   { path: 'appointments', loadComponent: () => import('./pages/appointments.page').then(m => m.AppointmentsPage), canActivate: [authGuard] },
+  { path: 'medications', component: MedicationsPage, canActivate: [authGuard, roleGuard('PATIENT', 'DOCTOR')] },
   { path: 'availability', component: AvailabilityPage, canActivate: [authGuard, roleGuard('DOCTOR')] },
   { path: 'doctor/reviews', component: DoctorReviewsPage, canActivate: [authGuard, roleGuard('DOCTOR')] },
   { path: 'doctor/shared-medical-history', loadComponent: () => import('./pages/shared-medical-history.page').then(m => m.SharedMedicalHistoryPage), canActivate: [authGuard, roleGuard('DOCTOR')] },

@@ -921,6 +921,119 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
+    void patientsCanRequestPrescriptionRefillsAndAssignedDoctorsCanReviewThem() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("refill-patient@example.com");
+        register("refill-other-patient@example.com");
+        String patient = login("refill-patient@example.com", "patient-password-123");
+        String otherPatient = login("refill-other-patient@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "refill-doctor@example.com", "password", "refill-doctor-password-123",
+                "name", "Refill Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("refill-doctor@example.com", "refill-doctor-password-123");
+        body(send(post("/doctors"), admin, Map.of(
+                "email", "refill-other-doctor@example.com", "password", "refill-other-doctor-password-123",
+                "name", "Other Refill Doctor", "specialization", "General")).andExpect(status().isCreated()));
+        String otherDoctor = login("refill-other-doctor@example.com", "refill-other-doctor-password-123");
+        allowAllWeek(doctor);
+
+        Instant startsAt = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        long appointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "COMPLETED"))
+                .andExpect(status().isOk());
+        String prescriptionsPath = "/appointments/" + appointmentId + "/prescriptions";
+        long firstPrescriptionId = body(send(post(prescriptionsPath), doctor, Map.of(
+                "medication", "Synthetic medication A", "dosage", "Synthetic dosage",
+                "instructions", "Synthetic instructions")).andExpect(status().isCreated())).get("id").asLong();
+        long secondPrescriptionId = body(send(post(prescriptionsPath), doctor, Map.of(
+                "medication", "Synthetic medication B", "dosage", "Synthetic dosage",
+                "instructions", "Synthetic instructions")).andExpect(status().isCreated())).get("id").asLong();
+        long upcomingAppointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.plusSeconds(1800).toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        send(patch("/appointments/" + upcomingAppointmentId + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        long upcomingPrescriptionId = body(send(post("/appointments/" + upcomingAppointmentId + "/prescriptions"),
+                doctor, Map.of("medication", "Synthetic future medication", "dosage", "Synthetic dosage",
+                        "instructions", "Synthetic instructions")).andExpect(status().isCreated())).get("id").asLong();
+
+        JsonNode medications = body(mvc.perform(get("/patient/medications")
+                .header("Authorization", "Bearer " + patient)).andExpect(status().isOk()));
+        assertEquals(3, medications.size());
+        JsonNode upcomingPrescription = null;
+        for (JsonNode medication : medications) {
+            if (medication.path("prescriptionId").asLong() == upcomingPrescriptionId) {
+                upcomingPrescription = medication;
+            }
+        }
+        assertNotNull(upcomingPrescription);
+        assertFalse(upcomingPrescription.path("canRequestRefill").asBoolean());
+        assertEquals(0, body(mvc.perform(get("/patient/medications")
+                .header("Authorization", "Bearer " + otherPatient)).andExpect(status().isOk())).size());
+        mvc.perform(get("/patient/medications").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/doctor/refill-requests").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isForbidden());
+
+        JsonNode firstRequest = body(send(post("/patient/prescriptions/" + firstPrescriptionId + "/refill-requests"),
+                patient, Map.of("note", "Synthetic patient note")).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PENDING")));
+        long firstRequestId = firstRequest.path("id").asLong();
+        send(post("/patient/prescriptions/" + firstPrescriptionId + "/refill-requests"), patient, Map.of())
+                .andExpect(status().isConflict());
+        send(post("/patient/prescriptions/" + firstPrescriptionId + "/refill-requests"), otherPatient, Map.of())
+                .andExpect(status().isNotFound());
+        send(post("/patient/prescriptions/" + upcomingPrescriptionId + "/refill-requests"), patient, Map.of())
+                .andExpect(status().isConflict());
+        JsonNode secondRequest = body(send(post("/patient/prescriptions/" + secondPrescriptionId + "/refill-requests"),
+                patient, Map.of()).andExpect(status().isCreated()));
+        long secondRequestId = secondRequest.path("id").asLong();
+
+        JsonNode queue = body(mvc.perform(get("/doctor/refill-requests")
+                .header("Authorization", "Bearer " + doctor)).andExpect(status().isOk()));
+        assertEquals(2, queue.size());
+        assertEquals("Synthetic patient note", queue.get(0).path("patientNote").asText());
+        assertEquals(0, body(mvc.perform(get("/doctor/refill-requests")
+                .header("Authorization", "Bearer " + otherDoctor)).andExpect(status().isOk())).size());
+        send(patch("/doctor/refill-requests/" + firstRequestId), otherDoctor,
+                Map.of("status", "APPROVED")).andExpect(status().isNotFound());
+        send(patch("/doctor/refill-requests/" + firstRequestId), doctor,
+                Map.of("status", "APPROVED", "note", "Synthetic review note"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
+        send(patch("/doctor/refill-requests/" + firstRequestId), doctor,
+                Map.of("status", "DECLINED")).andExpect(status().isConflict());
+        send(patch("/doctor/refill-requests/" + secondRequestId), doctor,
+                Map.of("status", "DECLINED")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DECLINED"));
+
+        JsonNode reviewedMedications = body(mvc.perform(get("/patient/medications")
+                .header("Authorization", "Bearer " + patient)).andExpect(status().isOk()));
+        JsonNode approvedPrescription = null;
+        JsonNode declinedPrescription = null;
+        for (JsonNode medication : reviewedMedications) {
+            if (medication.path("prescriptionId").asLong() == firstPrescriptionId) approvedPrescription = medication;
+            if (medication.path("prescriptionId").asLong() == secondPrescriptionId) declinedPrescription = medication;
+        }
+        assertNotNull(approvedPrescription);
+        assertNotNull(declinedPrescription);
+        assertEquals("APPROVED", approvedPrescription.at("/refillRequests/0/status").asText());
+        assertEquals("Synthetic review note", approvedPrescription.at("/refillRequests/0/doctorNote").asText());
+        assertEquals("DECLINED", declinedPrescription.at("/refillRequests/0/status").asText());
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.type == 'PRESCRIPTION_REFILL_APPROVED')]").isNotEmpty())
+                .andExpect(jsonPath("$[?(@.type == 'PRESCRIPTION_REFILL_DECLINED')]").isNotEmpty());
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.type == 'PRESCRIPTION_REFILL_REQUESTED')]").isNotEmpty());
+    }
+
+    @Test
     void careOverviewAggregatesPatientVisitsAndDoctorFollowUpQueue() throws Exception {
         String admin = login("admin@example.com", "admin-password-123");
         register("overview-patient@example.com");
