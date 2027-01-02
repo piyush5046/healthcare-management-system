@@ -29,6 +29,8 @@ export function errorMessage(error: unknown): string {
       case 403: return 'You do not have permission to perform this action.';
       case 404: return 'The requested item was not found.';
       case 409: return 'This action conflicts with the current state or an existing record.';
+      case 429: return error.error?.message
+        ?? 'The request limit was reached. Wait before trying again or ask the patient to create a new share.';
     }
   }
   return 'Something went wrong. Please try again.';

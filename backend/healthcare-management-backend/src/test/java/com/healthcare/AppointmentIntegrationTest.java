@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -28,6 +29,9 @@ import com.healthcare.service.AppointmentReminderService;
 import com.healthcare.service.AppointmentWaitlistService;
 import com.healthcare.service.FollowUpTaskReminderService;
 import com.healthcare.service.VisitFollowUpReminderService;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.mockito.ArgumentCaptor;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -1835,9 +1839,11 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         }
         String shareFromDate = LocalDate.now(ZoneOffset.UTC).minusDays(1).toString();
         String shareThroughDate = LocalDate.now(ZoneOffset.UTC).plusDays(1).toString();
+        String recipientEmail = "share-recipient@example.test";
         JsonNode createdShare = body(send(post("/patients/me/fhir-shares"), patient,
                 Map.of("categories", List.of("LAB_RESULT"), "fromDate", shareFromDate,
-                        "throughDate", shareThroughDate, "durationDays", 7))
+                        "throughDate", shareThroughDate, "durationDays", 7,
+                        "recipientEmail", recipientEmail))
                 .andExpect(status().isCreated()));
         String shareToken = createdShare.path("token").asText();
         assertEquals(43, shareToken.length());
@@ -1845,9 +1851,47 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 "SELECT COUNT(*) FROM patient_fhir_shares WHERE token_hash = ?", Integer.class, shareToken));
         assertEquals(shareFromDate, createdShare.path("fromDate").asText());
         assertEquals(shareThroughDate, createdShare.path("throughDate").asText());
+        assertEquals(recipientEmail, createdShare.path("recipientEmail").asText());
         assertFalse(createdShare.has("tokenHash"));
+        mvc.perform(post("/external/fhir-shares/access")
+                        .header("X-FHIR-Share-Session", shareToken))
+                .andExpect(status().isNotFound());
+        JsonNode challenge = body(mvc.perform(post("/external/fhir-shares/challenge")
+                .header("X-FHIR-Share-Token", shareToken)).andExpect(status().isOk()));
+        assertTrue(challenge.path("sent").asBoolean());
+        assertFalse(challenge.has("recipientEmail"));
+        ArgumentCaptor<SimpleMailMessage> messageCaptor = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender, timeout(3000).atLeastOnce()).send(messageCaptor.capture());
+        String verificationEmail = messageCaptor.getAllValues().stream()
+                .filter(message -> message.getTo() != null && message.getTo().length == 1
+                        && recipientEmail.equals(message.getTo()[0]))
+                .map(SimpleMailMessage::getText)
+                .findFirst()
+                .orElseThrow();
+        Matcher codeMatcher = Pattern.compile("verification code is (\\d{6})").matcher(verificationEmail);
+        assertTrue(codeMatcher.find());
+        String verificationCode = codeMatcher.group(1);
+        JsonNode cooledDownChallenge = body(mvc.perform(post("/external/fhir-shares/challenge")
+                .header("X-FHIR-Share-Token", shareToken)).andExpect(status().isOk()));
+        assertFalse(cooledDownChallenge.path("sent").asBoolean());
+        String wrongCode = verificationCode.equals("000000") ? "000001" : "000000";
+        mvc.perform(post("/external/fhir-shares/verify")
+                        .header("X-FHIR-Share-Token", shareToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of("code", wrongCode))))
+                .andExpect(status().isBadRequest());
+        JsonNode verifiedSession = body(mvc.perform(post("/external/fhir-shares/verify")
+                        .header("X-FHIR-Share-Token", shareToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of("code", verificationCode))))
+                .andExpect(status().isOk()));
+        String accessSession = verifiedSession.path("sessionToken").asText();
+        assertEquals(43, accessSession.length());
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM patient_fhir_share_access_sessions WHERE token_hash = ?",
+                Integer.class, accessSession));
         var scopedResponse = mvc.perform(post("/external/fhir-shares/access")
-                .header("X-FHIR-Share-Token", shareToken)).andExpect(status().isOk()).andReturn();
+                .header("X-FHIR-Share-Session", accessSession)).andExpect(status().isOk()).andReturn();
         assertEquals("application/fhir+json", scopedResponse.getResponse().getContentType());
         assertTrue(scopedResponse.getResponse().getHeader("Cache-Control").contains("no-store"));
         JsonNode scopedBundle = json.readTree(scopedResponse.getResponse().getContentAsByteArray());
@@ -1858,10 +1902,30 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         assertEquals(Set.of("Patient", "DiagnosticReport"), scopedResourceTypes);
         JsonNode outOfRangeShare = body(send(post("/patients/me/fhir-shares"), patient,
                 Map.of("categories", List.of("LAB_RESULT"), "throughDate",
-                        LocalDate.of(2000, 1, 1).toString(), "durationDays", 7))
+                        LocalDate.of(2000, 1, 1).toString(), "durationDays", 7,
+                        "recipientEmail", recipientEmail))
                 .andExpect(status().isCreated()));
+        String outOfRangeToken = outOfRangeShare.path("token").asText();
+        mvc.perform(post("/external/fhir-shares/challenge").header("X-FHIR-Share-Token", outOfRangeToken))
+                .andExpect(status().isOk());
+        verify(mailSender, timeout(3000).atLeastOnce()).send(messageCaptor.capture());
+        String secondVerificationEmail = messageCaptor.getAllValues().stream()
+                .filter(message -> message.getTo() != null && message.getTo().length == 1
+                        && recipientEmail.equals(message.getTo()[0]))
+                .map(SimpleMailMessage::getText)
+                .filter(text -> !text.equals(verificationEmail))
+                .reduce((first, second) -> second)
+                .orElseThrow();
+        Matcher secondCodeMatcher = Pattern.compile("verification code is (\\d{6})")
+                .matcher(secondVerificationEmail);
+        assertTrue(secondCodeMatcher.find());
+        JsonNode outOfRangeSession = body(mvc.perform(post("/external/fhir-shares/verify")
+                        .header("X-FHIR-Share-Token", outOfRangeToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of("code", secondCodeMatcher.group(1)))))
+                .andExpect(status().isOk()));
         JsonNode outOfRangeBundle = body(mvc.perform(post("/external/fhir-shares/access")
-                .header("X-FHIR-Share-Token", outOfRangeShare.path("token").asText()))
+                .header("X-FHIR-Share-Session", outOfRangeSession.path("sessionToken").asText()))
                 .andExpect(status().isOk()));
         Set<String> outOfRangeResourceTypes = new HashSet<>();
         for (JsonNode bundleEntry : outOfRangeBundle.path("entry")) {
@@ -1878,23 +1942,27 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         }
         assertTrue(createdShareIndex >= 0);
         assertFalse(shareList.get(createdShareIndex).hasNonNull("token"));
+        assertEquals(recipientEmail, shareList.get(createdShareIndex).path("recipientEmail").asText());
         assertEquals(1, shareList.get(createdShareIndex).path("accessCount").asInt());
         assertEquals(1, shareList.get(createdShareIndex).path("recentAccesses").size());
         mvc.perform(delete("/patients/me/fhir-shares/" + createdShare.path("id").asLong())
                         .header("Authorization", "Bearer " + patient))
                 .andExpect(status().isNoContent());
         mvc.perform(post("/external/fhir-shares/access")
-                        .header("X-FHIR-Share-Token", shareToken))
+                        .header("X-FHIR-Share-Session", accessSession))
                 .andExpect(status().isNotFound());
         send(post("/patients/me/fhir-shares"), patient,
-                Map.of("categories", List.of("LAB_RESULT"), "durationDays", 31))
+                Map.of("categories", List.of("LAB_RESULT"), "durationDays", 31,
+                        "recipientEmail", recipientEmail))
                 .andExpect(status().isBadRequest());
         send(post("/patients/me/fhir-shares"), patient,
                 Map.of("categories", List.of("LAB_RESULT"), "fromDate", shareFromDate,
-                        "throughDate", LocalDate.of(2000, 1, 1).toString(), "durationDays", 7))
+                        "throughDate", LocalDate.of(2000, 1, 1).toString(), "durationDays", 7,
+                        "recipientEmail", recipientEmail))
                 .andExpect(status().isBadRequest());
         send(post("/patients/me/fhir-shares"), doctor,
-                Map.of("categories", List.of("LAB_RESULT"), "durationDays", 7))
+                Map.of("categories", List.of("LAB_RESULT"), "durationDays", 7,
+                        "recipientEmail", recipientEmail))
                 .andExpect(status().isForbidden());
         send(post("/patient/timeline/export"), patient, Map.of("format", "UNSUPPORTED"))
                 .andExpect(status().isBadRequest());

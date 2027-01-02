@@ -10,6 +10,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.Email;
 import java.time.LocalDate;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -31,7 +32,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class PatientFhirShareController {
     public record CreateShareRequest(@NotEmpty @Size(max = 7) List<@NotNull Category> categories,
                                      LocalDate fromDate, LocalDate throughDate,
-                                     @NotNull @Min(1) @Max(30) Integer durationDays) { }
+                                     @NotNull @Min(1) @Max(30) Integer durationDays,
+                                     @NotNull @NotEmpty @Email @Size(max = 254) String recipientEmail) { }
 
     private final PatientFhirShareService shares;
 
@@ -48,7 +50,8 @@ public class PatientFhirShareController {
     @ResponseStatus(HttpStatus.CREATED)
     public ShareResponse create(@Valid @RequestBody CreateShareRequest request, Authentication auth) {
         return shares.create((Long) auth.getPrincipal(), new CreateRequest(
-                request.categories(), request.fromDate(), request.throughDate(), request.durationDays()));
+                request.categories(), request.fromDate(), request.throughDate(),
+                request.durationDays(), request.recipientEmail()));
     }
 
     @DeleteMapping("/{shareId}")

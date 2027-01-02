@@ -20,7 +20,7 @@ describe('patient medical history', () => {
   const fhirShare = {
     id: 14, token: 'a'.repeat(43), categories: ['LAB_RESULT'], fromDate: null, throughDate: null,
     createdAt: '2027-01-02T10:00:00Z', expiresAt: '2027-01-09T10:00:00Z', revokedAt: null,
-    status: 'ACTIVE', accessCount: 0, recentAccesses: [],
+    status: 'ACTIVE', recipientEmail: 'clinician@example.com', accessCount: 0, recentAccesses: [],
   };
   let patientGrants: typeof grant[] = [];
 
@@ -118,6 +118,9 @@ describe('patient medical history', () => {
     fixture.detectChanges();
 
     const root: HTMLElement = fixture.nativeElement;
+    const recipientEmail = root.querySelector<HTMLInputElement>('input[name="fhirRecipientEmail"]')!;
+    recipientEmail.value = 'clinician@example.com';
+    recipientEmail.dispatchEvent(new Event('input', { bubbles: true }));
     const categories = root.querySelector<HTMLSelectElement>('select[name="fhirCategories"]')!;
     Array.from(categories.options).forEach(option => {
       option.selected = option.textContent?.trim() === 'Lab results';
@@ -131,6 +134,7 @@ describe('patient medical history', () => {
 
     expect(api.post).toHaveBeenCalledWith('/patients/me/fhir-shares', {
       categories: ['LAB_RESULT'], fromDate: null, throughDate: null, durationDays: 7,
+      recipientEmail: 'clinician@example.com',
     });
     const shareLink = root.querySelector<HTMLInputElement>('input[name="createdFhirShareUrl"]')!;
     expect(shareLink.value).toContain('/shared/fhir#token=');

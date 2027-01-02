@@ -252,6 +252,7 @@ export interface PatientFhirShare {
   id: number;
   token: string | null;
   categories: TimelineCategory[];
+  recipientEmail: string;
   fromDate: string | null;
   throughDate: string | null;
   createdAt: string;
