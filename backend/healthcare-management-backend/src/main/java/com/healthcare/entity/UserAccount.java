@@ -30,6 +30,9 @@ public class UserAccount {
     @Column(name = "email_verified", nullable = false)
     private boolean emailVerified;
 
+    @Column(name = "account_active", nullable = false)
+    private boolean accountActive = true;
+
     @Column(name = "reminder_in_app_24_hours", nullable = false)
     private boolean reminderInApp24Hours = true;
 
@@ -79,6 +82,17 @@ public class UserAccount {
     public boolean isEmailVerified() { return emailVerified; }
 
     public void markEmailVerified() { this.emailVerified = true; }
+
+    public boolean isAccountActive() { return accountActive; }
+
+    public void markInvitationPending() { this.accountActive = false; }
+
+    public void activateInvitation(String passwordHash) {
+        this.passwordHash = passwordHash;
+        this.emailVerified = true;
+        this.accountActive = true;
+        this.tokenVersion++;
+    }
 
     public boolean isReminderInApp24Hours() { return reminderInApp24Hours; }
     public boolean isReminderEmail24Hours() { return reminderEmail24Hours; }

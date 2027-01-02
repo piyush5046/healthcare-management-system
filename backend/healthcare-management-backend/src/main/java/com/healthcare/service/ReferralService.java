@@ -100,7 +100,7 @@ public class ReferralService {
     public ReferralResponse create(Long appointmentId, Long receivingDoctorId, String reason,
                                    Authentication auth) {
         Appointment appointment = access.forDoctorWrite(appointmentId, auth);
-        Doctor receivingDoctor = doctors.findById(receivingDoctorId)
+        Doctor receivingDoctor = doctors.findByIdAndUser_AccountActiveTrue(receivingDoctorId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         if (receivingDoctor.getId().equals(appointment.getDoctor().getId())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Choose a different specialist");

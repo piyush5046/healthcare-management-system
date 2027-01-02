@@ -114,6 +114,11 @@ export class AuthService {
     await firstValueFrom(this.http.post<void>('/api/auth/email-verifications', { token }));
   }
 
+  async acceptDoctorInvitation(token: string, password: string): Promise<void> {
+    const context = new HttpContext().set(SKIP_AUTH_INTERCEPTOR, true);
+    await firstValueFrom(this.http.post<void>('/api/auth/doctor-invitations/accept', { token, password }, { context }));
+  }
+
   clearLocalSession(): void {
     this.accessToken = null;
     this.account.set(null);

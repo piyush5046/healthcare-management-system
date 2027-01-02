@@ -16,6 +16,7 @@ import { PreventiveCarePage } from './pages/preventive-care.page';
 
 export const routes: Routes = [
   { path: 'login', component: AuthPage },
+  { path: 'doctor-invitation', loadComponent: () => import('./pages/doctor-invitation.page').then(m => m.DoctorInvitationPage) },
   { path: '', component: OverviewPage, canActivate: [authGuard] },
   { path: 'doctors', component: DoctorsPage, canActivate: [authGuard] },
   { path: 'appointments', loadComponent: () => import('./pages/appointments.page').then(m => m.AppointmentsPage), canActivate: [authGuard] },

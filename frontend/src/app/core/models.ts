@@ -12,6 +12,14 @@ export interface Doctor {
   averageRating?: number;
   reviewCount?: number;
 }
+export interface DoctorInvitation {
+  doctorId: number;
+  name: string;
+  email: string;
+  sentAt: string;
+  expiresAt: string;
+  status: 'PENDING' | 'EXPIRED' | 'REVOKED';
+}
 export interface DoctorReview { id: number; rating: number; comment: string | null; createdAt: string }
 export interface PublicDoctorReview extends DoctorReview {
   doctorResponse: string | null;

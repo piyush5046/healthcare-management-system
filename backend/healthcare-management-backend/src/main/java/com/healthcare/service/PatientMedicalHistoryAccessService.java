@@ -48,6 +48,7 @@ public class PatientMedicalHistoryAccessService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Access duration must be between 1 and 90 days");
         }
         Doctor doctor = doctors.findByIdForUpdate(doctorId)
+                .filter(value -> value.getUser().isAccountActive())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         Instant now = Instant.now();
         if (grants.existsByPatient_IdAndDoctor_IdAndRevokedAtIsNullAndExpiresAtAfter(patientId, doctorId, now)) {

@@ -201,7 +201,8 @@ public class AvailabilityService {
     }
 
     private List<Instant> slots(Long doctorId, LocalDate date, boolean bookedOnly) {
-        Doctor doctor = doctors.findById(doctorId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        Doctor doctor = doctors.findByIdAndUser_AccountActiveTrue(doctorId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         if (date.getYear() > 9998) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Date is out of range");
         ZoneId zone = validateTimezone(doctor.getTimezone());
         if (date.isBefore(LocalDate.now(zone))) return List.of();

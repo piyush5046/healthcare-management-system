@@ -54,7 +54,7 @@ public class RefreshTokenService {
             refreshTokens.revokeFamily(current.getFamilyId(), now);
             return Optional.empty();
         }
-        if (current.getConsumedAt() != null || current.getTokenVersion() != user.getTokenVersion()) {
+        if (!user.isAccountActive() || current.getConsumedAt() != null || current.getTokenVersion() != user.getTokenVersion()) {
             refreshTokens.revokeFamily(current.getFamilyId(), now);
             return Optional.empty();
         }

@@ -4,6 +4,7 @@ import com.healthcare.entity.UserAccount;
 import com.healthcare.repository.UserAccountRepository;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -26,6 +27,12 @@ public class AccountService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Account already exists");
         }
         return users.saveAndFlush(new UserAccount(normalized, passwords.encode(password), role));
+    }
+
+    public UserAccount createInvitedDoctor(String email) {
+        UserAccount user = create(email, UUID.randomUUID().toString(), UserAccount.Role.DOCTOR);
+        user.markInvitationPending();
+        return user;
     }
 
     public static String normalize(String email) {

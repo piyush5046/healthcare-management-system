@@ -22,9 +22,8 @@ incorrect.
   the patient.
 - Appointment-linked patient pre-visit intake with editable visit reasons,
   patient-provided updates, assigned-doctor review and audited access.
-- Admin-created doctor accounts and a doctor directory. New doctor accounts receive
-  an email verification link; doctors can sign in before verification but must
-  verify email ownership before opening patient FHIR shares.
+- Admin-invited doctor accounts and a doctor directory. New doctors verify their
+  email and choose their own password before activation.
 - Patient booking, rescheduling and cancellation, confirmed-visit rescheduling
   requests, rescheduling history, doctor confirmation, completion and no-show
   tracking, and appointment-scoped demo notes and prescriptions.
@@ -161,6 +160,8 @@ checking email ownership. Doctors must request a verification email from Account
 security or a rejected FHIR share, then follow the single-use link before opening
 FHIR shares. Other doctor workflows and existing sessions remain available.
 This requires working SMTP; email ownership does not verify licensure.
+The doctor invitation migration leaves existing accounts active and does not
+change their email-verification status.
 
 For the demo administrator, set the following **before starting** the backend:
 
@@ -189,8 +190,14 @@ npm start
 Open `http://localhost:4200`. The development server proxies `/api/**` to the
 backend at `http://localhost:8080`; use `localhost` as the frontend host for
 the backend's configured allowed origin. Register a patient, or sign in with
-the demo administrator to create a doctor account. Doctor accounts can then
-sign in separately. Use synthetic data only.
+the demo administrator to invite a doctor by name, specialization and email.
+Working SMTP is required to deliver the single-use invitation, which expires
+after 24 hours. The doctor follows the link and chooses a password before
+signing in or appearing in the directory. Administrators can resend an expired
+or revoked invitation, or revoke a pending one; resending invalidates earlier
+links. If the activation page is refreshed, open the email link again.
+Existing doctor accounts remain active. Email ownership does not verify medical
+licensure. Use synthetic data only.
 
 Doctors must set and save weekly availability before patients can book.
 Schedules use the doctor's selected IANA time zone (UTC for existing doctors
@@ -282,6 +289,10 @@ API endpoints (base URL `http://localhost:8080/api`):
   `{"token":"the-single-use-email-token"}`. Returns 204 on success and
   consumes the token. Links expire after 24 hours. Existing doctor accounts
   must reverify after migration; patient and administrator statuses are unchanged.
+- `POST /auth/doctor-invitations/accept`: public; body
+  `{"token":"the-single-use-invitation-token","password":"a-long-password"}`.
+  Returns 204 on success, verifies the email and activates the doctor account.
+  Invalid, expired, revoked or previously used links cannot activate an account.
 - `POST /auth/login`: same JSON; returns `accessToken`, `tokenType`, and
   `expiresIn` in seconds. Login requests are limited to 30 per minute per
   client IP, with an additional limit of five failed attempts per email per
@@ -309,7 +320,8 @@ API endpoints (base URL `http://localhost:8080/api`):
   access and refresh tokens. Reset links expire after 30 minutes.
 - Public registration is limited to 10 requests per hour per client IP.
   Password-reset and email-verification requests are each limited to 10 per
-  hour per client IP; refresh and token redemption for reset/verification are
+  hour per client IP; refresh and token redemption for reset, verification and
+  doctor invitations are
   limited to 20 per minute per client IP. Limited requests return HTTP 429
   with a generic error and a `Retry-After` header. Client addresses use the
   direct connection address; forwarded headers are not trusted by default.
@@ -361,11 +373,15 @@ API endpoints (base URL `http://localhost:8080/api`):
   access is timestamped and creates a PHI-free in-app notification for the
   patient. The web client removes the token from the URL before accessing the
   share, and forwards it through sign-in using navigation state.
-- `POST /doctors`: admin only, creates a doctor account and profile and requests
-  an email verification message. Doctors can sign in without verification but
-  must verify their email to open FHIR shares; body
-  `{"email":"doctor@example.com","password":"a-long-password","name":"Demo Doctor","specialization":"General"}`.
-- `GET /doctors`: authenticated doctor directory. Each doctor includes a
+- `POST /doctors`: admin only, creates an inactive doctor and sends an invitation;
+  body `{"email":"doctor@example.com","name":"Demo Doctor","specialization":"General"}`.
+- `GET /doctors/invitations`: admin only, lists pending, expired and revoked
+  invitations for inactive doctor accounts.
+- `POST /doctors/invitations/{doctorId}/resend`: admin only, sends a new
+  24-hour invitation and invalidates the previous link.
+- `DELETE /doctors/invitations/{doctorId}`: admin only, revokes the invitation
+  without activating the account.
+- `GET /doctors`: authenticated directory of active doctors. Each doctor includes a
   `timezone` IANA time-zone ID.
 - `GET /doctors/me/patient-history-grants`: doctor only; lists patient IDs and
   expirations for active shares, without exposing medical details.
