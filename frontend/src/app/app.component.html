@@ -18,6 +18,7 @@
           <a routerLink="/doctor/shared-medical-history" routerLinkActive="active"><span class="nav-icon">◉</span> Shared histories</a>
         }
         @if (account.role === 'PATIENT') {
+          <a routerLink="/timeline" routerLinkActive="active"><span class="nav-icon">◷</span> Health timeline</a>
           <a routerLink="/profile" routerLinkActive="active"><span class="nav-icon">◉</span> My profile</a>
           <a routerLink="/preventive-care" routerLinkActive="active"><span class="nav-icon">✓</span> Preventive care</a>
         }

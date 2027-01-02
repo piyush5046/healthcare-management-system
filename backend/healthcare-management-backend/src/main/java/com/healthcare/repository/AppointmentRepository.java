@@ -17,6 +17,9 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
     List<Appointment> findByPatientId(Long patientId);
     List<Appointment> findByDoctorUserId(Long userId);
     @Query("select appointment from Appointment appointment join fetch appointment.doctor " +
+            "where appointment.patient.id = :patientId order by appointment.startsAt desc, appointment.id desc")
+    List<Appointment> findTimelineForPatient(@Param("patientId") Long patientId, Pageable pageable);
+    @Query("select appointment from Appointment appointment join fetch appointment.doctor " +
             "where appointment.patient.id = :patientId and appointment.startsAt >= :now " +
             "and appointment.status in :statuses order by appointment.startsAt, appointment.id")
     List<Appointment> findUpcomingForPatient(@Param("patientId") Long patientId,

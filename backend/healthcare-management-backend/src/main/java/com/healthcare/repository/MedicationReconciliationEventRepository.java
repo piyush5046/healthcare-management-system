@@ -25,6 +25,13 @@ public interface MedicationReconciliationEventRepository
     @Query("select event from MedicationReconciliationEvent event " +
             "join fetch event.prescription prescription " +
             "join fetch prescription.appointment appointment " +
+            "where appointment.patient.id = :patientId order by event.reportedAt desc, event.id desc")
+    List<MedicationReconciliationEvent> findTimelineForPatient(
+            @Param("patientId") Long patientId, Pageable pageable);
+
+    @Query("select event from MedicationReconciliationEvent event " +
+            "join fetch event.prescription prescription " +
+            "join fetch prescription.appointment appointment " +
             "join fetch appointment.doctor " +
             "where appointment.patient.id = :patientId " +
             "and (event.reviewedAt is null or event.clinicianDecision = :followUpRequired) " +

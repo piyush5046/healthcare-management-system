@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { Component, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import {
@@ -8,7 +9,7 @@ import {
 } from '../core/models';
 
 @Component({
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, RouterLink],
   template: `
     <div class="page-heading">
       <div><div class="eyebrow">PATIENT-CONTROLLED SHARING</div><h1>Shared medical histories</h1>
@@ -30,6 +31,7 @@ import {
           <div class="list-avatar">◉</div>
           <div class="row-main"><strong>Patient #{{ grant.patientId }}</strong>
             <small>Access expires {{ grant.expiresAt | date:'medium' }}</small></div>
+          <a class="button secondary" [routerLink]="['/doctor/patient-timeline', grant.patientId]">View timeline</a>
           <button class="button subtle" type="button" (click)="viewHistory(grant.patientId)"
                   [disabled]="historyLoading()">View history</button>
         </div>

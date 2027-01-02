@@ -23,6 +23,10 @@ public interface FollowUpTaskRepository extends JpaRepository<FollowUpTask, Long
                                             Pageable pageable);
 
     @Query("select task from FollowUpTask task join fetch task.appointment appointment " +
+            "where appointment.patient.id = :patientId order by task.updatedAt desc, task.id desc")
+    List<FollowUpTask> findTimelineForPatient(@Param("patientId") Long patientId, Pageable pageable);
+
+    @Query("select task from FollowUpTask task join fetch task.appointment appointment " +
             "where appointment.doctor.user.id = :doctorUserId and (task.status = :needsHelp " +
             "or (task.status = :open and task.dueDate < :today)) " +
             "order by case when task.status = :needsHelp then 0 else 1 end, task.dueDate, task.id")

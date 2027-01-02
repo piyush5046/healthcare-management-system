@@ -229,6 +229,18 @@ export interface CareAction {
   ownerName: string;
   overdue: boolean;
 }
+export type TimelineCategory = 'APPOINTMENT' | 'VISIT_SUMMARY' | 'LAB_RESULT' |
+  'MEDICATION_RECONCILIATION' | 'REFERRAL' | 'PREVENTIVE_CARE' | 'FOLLOW_UP_TASK';
+export interface PatientTimelineEntry {
+  id: string;
+  category: TimelineCategory;
+  occurredAt: string;
+  appointmentId: number;
+  title: string;
+  detail: string | null;
+  status: string;
+  dueDate: string | null;
+}
 export interface PatientCareOverview {
   upcomingAppointments: UpcomingCareAppointment[];
   recentResults: RecentLabResult[];
