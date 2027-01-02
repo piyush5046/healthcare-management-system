@@ -67,6 +67,8 @@ logging:
 
 app:
   jwt-secret: ${JWT_SECRET}
+  invitation-outbox:
+    encryption-key: ${INVITATION_OUTBOX_KEY}
   frontend-url: ${APP_FRONTEND_URL:http://localhost:4200}
   auth:
     refresh-cookie-secure: ${AUTH_REFRESH_COOKIE_SECURE:true}

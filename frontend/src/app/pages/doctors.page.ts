@@ -68,11 +68,29 @@ import { Appointment, Doctor, DoctorInvitation, PublicDoctorReview } from '../co
           <strong>{{ invitation.name }}</strong>
           <small>{{ invitation.email }} · {{ invitation.status.toLowerCase() }} · Expires {{ invitation.expiresAt | date:'medium' }}</small>
           @switch (invitation.deliveryStatus) {
-            @case ('QUEUED') { <small>Delivery queued. Refresh for an update.</small> }
+            @case ('QUEUED') {
+              <small>Delivery queued. Refresh for an update.
+                @if (invitation.deliveryAttempts > 0) {
+                  Attempts: {{ invitation.deliveryAttempts }} of 5.
+                  @if (invitation.deliveryError === 'SMTP_ERROR' && invitation.nextAttemptAt) {
+                    Automatic retry after {{ invitation.nextAttemptAt | date:'medium' }}.
+                  }
+                }
+              </small>
+            }
             @case ('SENT') { <small>Accepted by the mail server; inbox delivery is not guaranteed.</small> }
-            @case ('FAILED') { <small>Delivery failed. Check mail settings and resend.</small> }
+            @case ('FAILED') {
+              @if (invitation.deliveryError === 'KEY_ERROR') {
+                <small>Delivery failed. Check the outbox encryption key and resend.</small>
+              } @else if (invitation.deliveryError === 'EXPIRED') {
+                <small>Invitation expired before delivery. Resend to create a new link.</small>
+              } @else {
+                <small>Delivery failed after {{ invitation.deliveryAttempts }} attempts. Check mail settings and resend.</small>
+              }
+            }
             @case ('UNKNOWN') { <small>Delivery unknown. If needed, resend; only the newest link works.</small> }
           }
+          @if (invitation.lastAttemptAt) { <small>Last delivery attempt: {{ invitation.lastAttemptAt | date:'medium' }}</small> }
           <button class="button subtle" type="button" (click)="resendInvitation(invitation)"
                   [disabled]="invitationBusy() || invitationLoading() || busy()">Resend</button>
           @if (invitation.status !== 'REVOKED') {
@@ -279,7 +297,8 @@ export class DoctorsPage implements OnInit {
     try {
       await firstValueFrom(this.api.delete<void>(`/doctors/invitations/${invitation.doctorId}`));
       this.invitations.update(items => items.map(item => item.doctorId === invitation.doctorId
-        ? { ...item, status: 'REVOKED', deliveryStatus: item.deliveryStatus === 'QUEUED' ? 'UNKNOWN' : item.deliveryStatus }
+        ? { ...item, status: 'REVOKED', deliveryStatus: item.deliveryStatus === 'QUEUED' ? 'UNKNOWN' : item.deliveryStatus,
+          nextAttemptAt: null }
         : item));
       this.success.set('Invitation revoked. The doctor account remains inactive.');
     } catch (error: unknown) {
