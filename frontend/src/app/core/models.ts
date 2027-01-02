@@ -241,6 +241,13 @@ export interface PatientTimelineEntry {
   status: string;
   dueDate: string | null;
 }
+export interface FhirBundle {
+  resourceType: 'Bundle';
+  id: string;
+  type: 'collection';
+  timestamp: string;
+  entry: Array<{ fullUrl: string; resource: Record<string, unknown> }>;
+}
 export interface PatientCareOverview {
   upcomingAppointments: UpcomingCareAppointment[];
   recentResults: RecentLabResult[];

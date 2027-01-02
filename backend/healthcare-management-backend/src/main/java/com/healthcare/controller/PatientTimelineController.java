@@ -2,6 +2,7 @@ package com.healthcare.controller;
 
 import com.healthcare.service.PatientTimelineService;
 import com.healthcare.service.PatientTimelineService.ExportFormat;
+import com.healthcare.service.PatientTimelineService.FhirBundle;
 import com.healthcare.service.PatientTimelineService.TimelineEntry;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -41,6 +42,13 @@ public class PatientTimelineController {
     public List<TimelineEntry> exportPatientTimeline(@Valid @RequestBody ExportRequest request,
                                                      Authentication auth) {
         return timeline.exportPatientTimeline(request.format(), auth);
+    }
+
+    @PostMapping("/timeline/export/fhir")
+    @PreAuthorize("hasRole('PATIENT')")
+    @ResponseStatus(HttpStatus.OK)
+    public FhirBundle exportFhirBundle(Authentication auth) {
+        return timeline.exportFhirBundle(auth);
     }
 
     @GetMapping("/timeline/shared/{patientId}")

@@ -37,8 +37,11 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -1806,9 +1809,35 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 Map.of("format", "PRINT")).andExpect(status().isOk()));
         assertEquals(timeline.size(), csvExport.size());
         assertEquals(timeline.size(), printExport.size());
+        JsonNode fhirBundle = body(send(post("/patient/timeline/export/fhir"), patient, Map.of())
+                .andExpect(status().isOk()));
+        assertEquals("Bundle", fhirBundle.path("resourceType").asText());
+        assertEquals("collection", fhirBundle.path("type").asText());
+        Map<String, JsonNode> fhirResources = new HashMap<>();
+        Set<String> fullUrls = new HashSet<>();
+        for (JsonNode bundleEntry : fhirBundle.path("entry")) {
+            fullUrls.add(bundleEntry.path("fullUrl").asText());
+            JsonNode resource = bundleEntry.path("resource");
+            fhirResources.put(resource.path("resourceType").asText(), resource);
+        }
+        assertTrue(fhirResources.keySet().containsAll(List.of("Patient", "Appointment", "Encounter",
+                "DocumentReference", "DiagnosticReport", "MedicationStatement", "ServiceRequest", "Task")));
+        assertEquals("fulfilled", fhirResources.get("Appointment").path("status").asText());
+        assertEquals("completed", fhirResources.get("Encounter").path("status").asText());
+        assertEquals("final", fhirResources.get("DiagnosticReport").path("status").asText());
+        assertEquals("active", fhirResources.get("MedicationStatement").path("status").asText());
+        for (JsonNode bundleEntry : fhirBundle.path("entry")) {
+            for (JsonNode reference : bundleEntry.path("resource").findValues("reference")) {
+                if (reference.asText().startsWith("urn:uuid:")) {
+                    assertTrue(fullUrls.contains(reference.asText()));
+                }
+            }
+        }
         send(post("/patient/timeline/export"), patient, Map.of("format", "UNSUPPORTED"))
                 .andExpect(status().isBadRequest());
         send(post("/patient/timeline/export"), doctor, Map.of("format", "CSV"))
+                .andExpect(status().isForbidden());
+        send(post("/patient/timeline/export/fhir"), doctor, Map.of())
                 .andExpect(status().isForbidden());
 
         String sharedTimelinePath = "/patient/timeline/shared/" + patientId;
@@ -1833,6 +1862,7 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 .map(AuditEvent::getAction).toList();
         assertTrue(exportActions.contains("PATIENT_HEALTH_TIMELINE_EXPORTED_CSV"));
         assertTrue(exportActions.contains("PATIENT_HEALTH_TIMELINE_EXPORTED_PRINT"));
+        assertTrue(exportActions.contains("PATIENT_HEALTH_TIMELINE_EXPORTED_FHIR"));
         mvc.perform(delete("/patients/me/medical-history/access-grants/" + grantId)
                         .header("Authorization", "Bearer " + patient))
                 .andExpect(status().isNoContent());

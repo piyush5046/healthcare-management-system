@@ -60,8 +60,10 @@ incorrect.
   tasks. Clinicians can view it only through the patient's active, explicit history
   grant; clinician reads are audited. It is read-only and does not provide advice.
 - Patients can export the filtered timeline as formula-safe CSV or use a
-  print-friendly browser view. Exports are audited and available only for the
-  patient's own account.
+  print-friendly browser view, or download the available timeline as an audited
+  FHIR R4 collection. Exports are available only for the patient's own account;
+  the FHIR bundle is a limited mapping of this demo timeline, not a complete
+  medical record or a production interoperability profile.
 - Doctor-managed weekly availability in an IANA time zone, date-specific time off, and a
   patient-facing list of open 30-minute slots.
 - Time-off conflict review and in-app notices for affected patients.
