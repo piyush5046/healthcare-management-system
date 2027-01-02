@@ -6,7 +6,7 @@ import { firstValueFrom } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { formatLocalSlot, localDate, localSlots, localTimeZone } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
-import { Appointment, Doctor, PublicDoctorReview } from '../core/models';
+import { Appointment, Doctor, DoctorInvitation, PublicDoctorReview } from '../core/models';
 
 @Component({
   imports: [CommonModule, FormsModule],
@@ -51,13 +51,29 @@ import { Appointment, Doctor, PublicDoctorReview } from '../core/models';
       </form></section>
     }
     @if (auth.account()?.role === 'ADMIN') {
-      <section class="card"><div class="eyebrow">ADMINISTRATION</div><h2>Add a doctor</h2><p class="muted">Create a demo doctor account. The doctor must verify their email before opening patient FHIR shares.</p><form #doctorForm="ngForm" (ngSubmit)="create()" class="form-stack">
+      <section class="card"><div class="eyebrow">ADMINISTRATION</div><h2>Invite a doctor</h2><p class="muted">The doctor must verify their email and choose a password before activation. Email ownership does not verify licensure.</p><form #doctorForm="ngForm" (ngSubmit)="create()" class="form-stack">
         <label>Full name<input name="name" required maxlength="120" [(ngModel)]="newDoctor.name" placeholder="Demo Doctor"></label>
         <label>Specialization<input name="specialization" required maxlength="120" [(ngModel)]="newDoctor.specialization" placeholder="General care"></label>
         <label>Email address<input name="email" type="email" required email maxlength="254" [(ngModel)]="newDoctor.email" placeholder="doctor@example.com"></label>
-        <label>Password<input name="password" type="password" required minlength="12" maxlength="72" autocomplete="new-password" [(ngModel)]="newDoctor.password" placeholder="At least 12 characters"></label>
-        <button class="button primary wide" type="submit" [disabled]="doctorForm.invalid || busy()">{{ busy() ? 'Creating…' : 'Create doctor account' }} <span>→</span></button>
-      </form></section>
+        <button class="button primary wide" type="submit" [disabled]="doctorForm.invalid || busy()">{{ busy() ? 'Inviting…' : 'Send invitation' }} <span>→</span></button>
+      </form>
+      <h3>Doctor invitations</h3>
+      @if (invitationError()) { <p class="notice error" role="alert">{{ invitationError() }}</p> }
+      @if (invitationLoading()) { <p>Loading invitations…</p> }
+      @else if (invitations().length === 0) { <p class="muted">No pending invitations.</p> }
+      @for (invitation of invitations(); track invitation.doctorId) {
+        <div class="detail-section">
+          <strong>{{ invitation.name }}</strong>
+          <small>{{ invitation.email }} · {{ invitation.status.toLowerCase() }} · Expires {{ invitation.expiresAt | date:'medium' }}</small>
+          <button class="button subtle" type="button" (click)="resendInvitation(invitation)"
+                  [disabled]="invitationBusy()">Resend</button>
+          @if (invitation.status !== 'REVOKED') {
+            <button class="button subtle" type="button" (click)="revokeInvitation(invitation)"
+                    [disabled]="invitationBusy()">Revoke</button>
+          }
+        </div>
+      }
+      </section>
     }</div>
   `,
 })
@@ -70,6 +86,10 @@ export class DoctorsPage implements OnInit {
   protected readonly busy = signal(false);
   protected readonly error = signal('');
   protected readonly success = signal('');
+  protected readonly invitations = signal<DoctorInvitation[]>([]);
+  protected readonly invitationError = signal('');
+  protected readonly invitationLoading = signal(false);
+  protected readonly invitationBusy = signal(false);
   protected readonly expandedReviewsDoctorId = signal<number | null>(null);
   protected readonly doctorReviews = signal<Record<number, PublicDoctorReview[]>>({});
   protected readonly reviewLoadingId = signal<number | null>(null);
@@ -84,9 +104,12 @@ export class DoctorsPage implements OnInit {
   protected doctorId: number | null = null;
   protected date = localDate(new Date());
   protected startsAt = '';
-  protected newDoctor = { name: '', specialization: '', email: '', password: '' };
+  protected newDoctor = { name: '', specialization: '', email: '' };
 
-  ngOnInit(): void { void this.load(); }
+  ngOnInit(): void {
+    void this.load();
+    if (this.auth.account()?.role === 'ADMIN') void this.loadInvitations();
+  }
   protected async load(): Promise<void> {
     this.loading.set(true);
     this.error.set('');
@@ -202,17 +225,58 @@ export class DoctorsPage implements OnInit {
   protected async create(): Promise<void> {
     this.error.set('');
     this.success.set('');
-    if (new TextEncoder().encode(this.newDoctor.password).length > 72) {
-      this.error.set('Password must be no more than 72 UTF-8 bytes.');
-      return;
-    }
     this.busy.set(true);
     try {
       await firstValueFrom(this.api.post<Doctor>('/doctors', this.newDoctor));
-      this.newDoctor = { name: '', specialization: '', email: '', password: '' };
-      await this.load();
-      this.success.set('Doctor account created. Verification email requested; the doctor must verify their email to open FHIR shares.');
+      this.newDoctor = { name: '', specialization: '', email: '' };
+      await this.loadInvitations();
+      this.success.set('Doctor invitation created. The doctor must activate the account before signing in.');
     } catch (error: unknown) { this.error.set(errorMessage(error)); }
     finally { this.busy.set(false); }
+  }
+
+  private async loadInvitations(): Promise<void> {
+    this.invitationLoading.set(true);
+    this.invitationError.set('');
+    try {
+      this.invitations.set(await firstValueFrom(this.api.get<DoctorInvitation[]>('/doctors/invitations')));
+    } catch (error: unknown) {
+      this.invitationError.set(errorMessage(error));
+    } finally {
+      this.invitationLoading.set(false);
+    }
+  }
+
+  protected async resendInvitation(invitation: DoctorInvitation): Promise<void> {
+    this.invitationBusy.set(true);
+    this.invitationError.set('');
+    this.success.set('');
+    try {
+      const updated = await firstValueFrom(this.api.post<DoctorInvitation>(
+        `/doctors/invitations/${invitation.doctorId}/resend`, {},
+      ));
+      this.invitations.update(items => items.map(item => item.doctorId === updated.doctorId ? updated : item));
+      this.success.set('Invitation resent. Previous links no longer work.');
+    } catch (error: unknown) {
+      this.invitationError.set(errorMessage(error));
+    } finally {
+      this.invitationBusy.set(false);
+    }
+  }
+
+  protected async revokeInvitation(invitation: DoctorInvitation): Promise<void> {
+    this.invitationBusy.set(true);
+    this.invitationError.set('');
+    this.success.set('');
+    try {
+      await firstValueFrom(this.api.delete<void>(`/doctors/invitations/${invitation.doctorId}`));
+      this.invitations.update(items => items.map(item => item.doctorId === invitation.doctorId
+        ? { ...item, status: 'REVOKED' } : item));
+      this.success.set('Invitation revoked. The doctor account remains inactive.');
+    } catch (error: unknown) {
+      this.invitationError.set(errorMessage(error));
+    } finally {
+      this.invitationBusy.set(false);
+    }
   }
 }

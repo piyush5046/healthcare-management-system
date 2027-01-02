@@ -78,6 +78,14 @@ public class AppointmentEmailService {
                         + "\n\nThis link expires in 24 hours. If you did not expect this email, you can ignore it.");
     }
 
+    @Async
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void sendDoctorInvitation(DoctorInvitationEmailRequested request) {
+        send(request.recipient(), "Activate your healthcare demo doctor account",
+                "Use this link to verify your email and choose your password:\n" + request.invitationLink()
+                        + "\n\nThis link expires in 24 hours. If you did not expect this email, you can ignore it.");
+    }
+
     private void send(UserAccount recipient, String subject, String text) {
         send(recipient.getEmail(), subject, text);
     }

@@ -74,6 +74,7 @@ public class AppointmentWaitlistService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a doctor and slot");
         }
         Doctor doctor = doctors.findByIdForUpdate(request.doctorId())
+                .filter(value -> value.getUser().isAccountActive())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         Instant startsAt = request.startsAt();
         if (!startsAt.isAfter(Instant.now()) || !availability.covers(doctor.getId(), startsAt)

@@ -102,6 +102,7 @@ public class AppointmentService {
     public AppointmentResponse book(Long patientId, Long doctorId, Instant startsAt, Long referralId) {
         validateSlot(startsAt);
         Doctor doctor = doctors.findByIdForUpdate(doctorId)
+                .filter(value -> value.getUser().isAccountActive())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         validateSlot(startsAt);
         Referral referral = null;

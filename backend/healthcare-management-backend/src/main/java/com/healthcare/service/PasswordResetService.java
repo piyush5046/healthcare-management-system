@@ -53,7 +53,7 @@ public class PasswordResetService {
     public void request(String email) {
         Instant now = Instant.now();
         resetTokens.deleteExpired(now);
-        users.findByEmail(AccountService.normalize(email)).ifPresent(user -> {
+        users.findByEmail(AccountService.normalize(email)).filter(UserAccount::isAccountActive).ifPresent(user -> {
             if (resetTokens.latestCreatedAtForUser(user.getId())
                     .filter(createdAt -> createdAt.plus(REQUEST_COOLDOWN).isAfter(now)).isPresent()) {
                 return;

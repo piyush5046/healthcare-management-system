@@ -33,6 +33,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 || request.getRequestURI().endsWith("/auth/password-resets")
                 || request.getRequestURI().endsWith("/auth/email-verification-requests")
                 || request.getRequestURI().endsWith("/auth/email-verifications")
+                || request.getRequestURI().endsWith("/auth/doctor-invitations/accept")
                 || request.getRequestURI().endsWith("/auth/refresh")
                 || request.getRequestURI().endsWith("/auth/logout"));
     }
@@ -50,6 +51,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 return;
             }
             users.findById(claims.userId())
+                    .filter(user -> user.isAccountActive())
                     .filter(user -> user.getTokenVersion() == claims.version())
                     .filter(user -> claims.sessionId() == null
                             || refreshTokens.hasActiveFamily(claims.sessionId(), user.getId()))

@@ -7,6 +7,7 @@ import com.healthcare.service.AccountService;
 import com.healthcare.service.AuditService;
 import com.healthcare.service.AuthRateLimitService;
 import com.healthcare.service.EmailVerificationService;
+import com.healthcare.service.DoctorInvitationService;
 import com.healthcare.service.PasswordResetService;
 import com.healthcare.service.RefreshTokenService;
 import jakarta.servlet.http.Cookie;
@@ -46,6 +47,7 @@ public class AuthController {
     private final AuditService audit;
     private final PasswordResetService passwordResets;
     private final EmailVerificationService emailVerifications;
+    private final DoctorInvitationService doctorInvitations;
     private final AuthRateLimitService authRateLimits;
     private final RefreshTokenService refreshTokens;
     private final boolean refreshCookieSecure;
@@ -53,7 +55,8 @@ public class AuthController {
 
     public AuthController(UserAccountRepository users, PasswordEncoder passwords, TokenService tokens,
                           AccountService accounts, AuditService audit, PasswordResetService passwordResets,
-                          EmailVerificationService emailVerifications, AuthRateLimitService authRateLimits,
+                          EmailVerificationService emailVerifications, DoctorInvitationService doctorInvitations,
+                          AuthRateLimitService authRateLimits,
                           RefreshTokenService refreshTokens,
                           @Value("${app.auth.refresh-cookie-secure:true}") boolean refreshCookieSecure,
                           @Value("${app.frontend-url}") String frontendUrl) {
@@ -64,6 +67,7 @@ public class AuthController {
         this.audit = audit;
         this.passwordResets = passwordResets;
         this.emailVerifications = emailVerifications;
+        this.doctorInvitations = doctorInvitations;
         this.authRateLimits = authRateLimits;
         this.refreshTokens = refreshTokens;
         this.refreshCookieSecure = refreshCookieSecure;
@@ -86,6 +90,9 @@ public class AuthController {
     public record EmailVerificationRequest(@NotBlank @Email @Size(max = 254) String email) { }
 
     public record EmailVerificationCompletion(@NotBlank @Size(max = 128) String token) { }
+
+    public record DoctorInvitationCompletion(@NotBlank @Size(max = 128) String token,
+                                              @NotBlank @Size(min = 12, max = 72) String password) { }
 
     public record PasswordResetResponse(String message) { }
 
@@ -117,6 +124,7 @@ public class AuthController {
         AccountService.validatePassword(credentials.password());
         UserAccount user = users.findByEmail(AccountService.normalize(credentials.email()))
                 .filter(account -> passwords.matches(credentials.password(), account.getPasswordHash()))
+                .filter(UserAccount::isAccountActive)
                 .filter(account -> UserAccount.Role.DOCTOR.name().equals(account.getRole()) || account.isEmailVerified())
                 .orElse(null);
         if (user == null) {
@@ -211,6 +219,14 @@ public class AuthController {
                                             HttpServletRequest request) {
         authRateLimits.checkTokenRedemption(request.getRemoteAddr());
         emailVerifications.verify(verificationRequest.token());
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    @PostMapping("/doctor-invitations/accept")
+    public ResponseEntity<Void> acceptDoctorInvitation(@Valid @RequestBody DoctorInvitationCompletion invitation,
+                                                        HttpServletRequest request) {
+        authRateLimits.checkTokenRedemption(request.getRemoteAddr());
+        doctorInvitations.accept(invitation.token(), invitation.password());
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 

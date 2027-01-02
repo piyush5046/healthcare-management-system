@@ -48,7 +48,7 @@ public class EmailVerificationService {
         Instant now = Instant.now();
         verificationTokens.deleteExpired(now);
         users.findByEmail(AccountService.normalize(email))
-                .filter(user -> !user.isEmailVerified())
+                .filter(user -> user.isAccountActive() && !user.isEmailVerified())
                 .ifPresent(user -> {
                     if (verificationTokens.latestCreatedAtForUser(user.getId())
                             .filter(createdAt -> createdAt.plus(REQUEST_COOLDOWN).isAfter(now)).isPresent()) {
