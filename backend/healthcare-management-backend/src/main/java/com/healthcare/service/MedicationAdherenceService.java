@@ -15,6 +15,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
@@ -23,13 +24,14 @@ public class MedicationAdherenceService {
     private static final int DOCTOR_DOSE_LIMIT = 100;
 
     public record DoseResponse(Long id, Long prescriptionId, Long appointmentId, Long patientId,
-                               String medication, String dosage, Instant loggedAt, Status status) {
+                               String medication, String dosage, Instant loggedAt, Status status,
+                               Instant reviewedAt, String reviewNote) {
         static DoseResponse from(MedicationDoseEvent event) {
             Prescription prescription = event.getPrescription();
             Appointment appointment = prescription.getAppointment();
             return new DoseResponse(event.getId(), prescription.getId(), appointment.getId(),
                     appointment.getPatient().getId(), prescription.getMedication(), prescription.getDosage(),
-                    event.getLoggedAt(), event.getStatus());
+                    event.getLoggedAt(), event.getStatus(), event.getReviewedAt(), event.getReviewNote());
         }
     }
 
@@ -79,6 +81,27 @@ public class MedicationAdherenceService {
         audit.record(patientId, "MEDICATION_DOSE_" + status.name(), "MEDICATION_DOSE_EVENT", event.getId());
         notifications.send(appointment.getDoctor().getUser().getId(),
                 Notification.Type.MEDICATION_DOSE_REPORTED, event.getId());
+        return DoseResponse.from(event);
+    }
+
+    @Transactional
+    public DoseResponse review(Long eventId, String note, Authentication auth) {
+        Long doctorUserId = (Long) auth.getPrincipal();
+        MedicationDoseEvent event = events.findByIdForUpdate(eventId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        Appointment appointment = event.getPrescription().getAppointment();
+        if (!appointment.getDoctor().getUser().getId().equals(doctorUserId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+        if (event.getReviewedAt() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This dose report has already been reviewed");
+        }
+        if (!StringUtils.hasText(note) || note.length() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A follow-up note of at most 500 characters is required");
+        }
+        event.review(note.strip(), Instant.now());
+        audit.record(doctorUserId, "MEDICATION_DOSE_REVIEWED", "MEDICATION_DOSE_EVENT", event.getId());
+        notifications.send(appointment.getPatient().getId(), Notification.Type.MEDICATION_DOSE_REVIEWED, event.getId());
         return DoseResponse.from(event);
     }
 }

@@ -35,7 +35,9 @@ import { DoctorRefillRequest, MedicationDoseEvent, PatientPrescription, RefillRe
       <section class="card"><div class="card-header"><div><div class="eyebrow">SELF-REPORTED HISTORY</div><h2>Dose activity</h2></div><span class="count-pill">{{ doseEvents().length }}</span></div>
         @if (doseEvents().length === 0) { <div class="empty"><strong>No dose entries yet</strong><p>Use a medication's log buttons to record a taken or missed dose.</p></div> }
         @for (event of doseEvents(); track event.id) {
-          <div class="list-row"><div class="row-main"><strong>{{ event.medication }} · {{ event.status === 'TAKEN' ? 'Taken' : 'Missed' }}</strong><small>Logged {{ event.loggedAt | date:'medium' }} · Appointment #{{ event.appointmentId }}</small></div><span class="badge" [class]="event.status.toLowerCase()">{{ event.status === 'TAKEN' ? 'Taken' : 'Missed' }}</span></div>
+          <div class="list-row"><div class="row-main"><strong>{{ event.medication }} · {{ event.status === 'TAKEN' ? 'Taken' : 'Missed' }}</strong><small>Logged {{ event.loggedAt | date:'medium' }} · Appointment #{{ event.appointmentId }}</small>
+            @if (event.reviewedAt) { <small>Clinician reviewed {{ event.reviewedAt | date:'medium' }}</small><p class="preserve-lines"><strong>Clinician follow-up:</strong> {{ event.reviewNote }}</p> }
+          </div><span class="badge" [class]="event.status.toLowerCase()">{{ event.status === 'TAKEN' ? 'Taken' : 'Missed' }}</span></div>
         }
       </section>
     } @else if (auth.account()?.role === 'DOCTOR') {
@@ -50,10 +52,24 @@ import { DoctorRefillRequest, MedicationDoseEvent, PatientPrescription, RefillRe
           </article>
         }
       </section>
-      <section class="card"><div class="card-header"><div><div class="eyebrow">PATIENT-REPORTED</div><h2>Recent dose activity</h2></div><span class="count-pill">{{ doseEvents().length }}</span></div>
-        @if (doseEvents().length === 0) { <div class="empty"><strong>No patient dose entries</strong><p>Patient reports for prescriptions you created will appear here.</p></div> }
-        @for (event of doseEvents(); track event.id) {
-          <article class="detail-item"><div class="card-header"><div><strong>{{ event.medication }}</strong><small>Patient #{{ event.patientId }} · {{ event.dosage }} · {{ event.loggedAt | date:'medium' }}</small></div><span class="badge" [class]="event.status.toLowerCase()">{{ event.status === 'TAKEN' ? 'Taken' : 'Missed' }}</span></div><a class="text-link" [routerLink]="['/appointments']" [queryParams]="{ appointmentId: event.appointmentId }">View visit →</a></article>
+      <section class="card"><div class="card-header"><div><div class="eyebrow">PATIENT-REPORTED</div><h2>Recent dose activity</h2></div><span class="count-pill">{{ pendingDoseReviews() }} need review</span></div>
+        <div class="actions" aria-label="Filter dose reports">
+          <button class="button subtle" type="button" [attr.aria-pressed]="doseFilter() === 'ALL'" (click)="doseFilter.set('ALL')">All</button>
+          <button class="button subtle" type="button" [attr.aria-pressed]="doseFilter() === 'NEEDS_REVIEW'" (click)="doseFilter.set('NEEDS_REVIEW')">Needs review</button>
+          <button class="button subtle" type="button" [attr.aria-pressed]="doseFilter() === 'REVIEWED'" (click)="doseFilter.set('REVIEWED')">Reviewed</button>
+        </div>
+        @if (filteredDoseEvents().length === 0) { <div class="empty"><strong>{{ doseFilter() === 'NEEDS_REVIEW' ? 'No reports need review' : doseFilter() === 'REVIEWED' ? 'No reviewed reports' : 'No patient dose entries' }}</strong><p>{{ doseFilter() === 'NEEDS_REVIEW' ? 'New patient reports will appear here.' : 'Try another filter to see dose activity.' }}</p></div> }
+        @for (event of filteredDoseEvents(); track event.id) {
+          <article class="detail-item">
+            <div class="card-header"><div><strong>{{ event.medication }}</strong><small>Patient #{{ event.patientId }} · {{ event.dosage }} · {{ event.loggedAt | date:'medium' }}</small></div><span class="badge" [class]="event.status.toLowerCase()">{{ event.status === 'TAKEN' ? 'Taken' : 'Missed' }}</span></div>
+            <a class="text-link" [routerLink]="['/appointments']" [queryParams]="{ appointmentId: event.appointmentId }">View visit →</a>
+            @if (event.reviewedAt) {
+              <div class="detail-section"><strong>Reviewed {{ event.reviewedAt | date:'medium' }}</strong><p class="preserve-lines">{{ event.reviewNote }}</p></div>
+            } @else {
+              <label>Patient-visible follow-up note<textarea [name]="'doseReview-' + event.id" maxlength="500" rows="2" required [(ngModel)]="doseReviewNotes[event.id]" placeholder="Write a brief follow-up note"></textarea></label>
+              <div class="actions"><button class="button secondary" type="button" (click)="reviewDoseEvent(event)" [disabled]="busy() || !(doseReviewNotes[event.id] || '').trim()">Mark reviewed & send note</button></div>
+            }
+          </article>
         }
       </section>
     }
@@ -65,11 +81,13 @@ export class MedicationsPage implements OnInit {
   protected readonly prescriptions = signal<PatientPrescription[]>([]);
   protected readonly requests = signal<DoctorRefillRequest[]>([]);
   protected readonly doseEvents = signal<MedicationDoseEvent[]>([]);
+  protected readonly doseFilter = signal<'ALL' | 'NEEDS_REVIEW' | 'REVIEWED'>('NEEDS_REVIEW');
   protected readonly loading = signal(true);
   protected readonly busy = signal(false);
   protected readonly error = signal('');
   protected readonly success = signal('');
   protected reviewNotes: Record<number, string> = {};
+  protected doseReviewNotes: Record<number, string> = {};
 
   ngOnInit(): void { void this.load(); }
 
@@ -105,6 +123,16 @@ export class MedicationsPage implements OnInit {
 
   protected statusLabel(status: RefillRequestStatus): string {
     return status === 'PENDING' ? 'Pending review' : status === 'APPROVED' ? 'Approved' : 'Declined';
+  }
+
+  protected pendingDoseReviews(): number {
+    return this.doseEvents().filter(event => !event.reviewedAt).length;
+  }
+
+  protected filteredDoseEvents(): MedicationDoseEvent[] {
+    const filter = this.doseFilter();
+    return this.doseEvents().filter(event =>
+      filter === 'ALL' || (filter === 'NEEDS_REVIEW' ? !event.reviewedAt : !!event.reviewedAt));
   }
 
   protected async requestRefill(prescription: PatientPrescription): Promise<void> {
@@ -153,6 +181,28 @@ export class MedicationsPage implements OnInit {
       ));
       await this.load();
       this.success.set(`Refill request ${status.toLowerCase()}.`);
+    } catch (error: unknown) {
+      this.error.set(errorMessage(error));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  protected async reviewDoseEvent(event: MedicationDoseEvent): Promise<void> {
+    const note = (this.doseReviewNotes[event.id] ?? '').trim();
+    if (!note) {
+      this.error.set('Enter a follow-up note before marking this report reviewed.');
+      return;
+    }
+    this.busy.set(true);
+    this.error.set('');
+    this.success.set('');
+    try {
+      await firstValueFrom(this.api.patch(
+        `/doctor/medication-adherence/${event.id}/review`, { note },
+      ));
+      await this.load();
+      if (!this.error()) this.success.set('Dose report reviewed and follow-up sent to the patient.');
     } catch (error: unknown) {
       this.error.set(errorMessage(error));
     } finally {
