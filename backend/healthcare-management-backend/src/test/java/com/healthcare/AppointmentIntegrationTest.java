@@ -1800,6 +1800,16 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 .header("Authorization", "Bearer " + otherPatient)).andExpect(status().isOk())).size());
         mvc.perform(get("/patient/timeline").header("Authorization", "Bearer " + doctor))
                 .andExpect(status().isForbidden());
+        JsonNode csvExport = body(send(post("/patient/timeline/export"), patient,
+                Map.of("format", "CSV")).andExpect(status().isOk()));
+        JsonNode printExport = body(send(post("/patient/timeline/export"), patient,
+                Map.of("format", "PRINT")).andExpect(status().isOk()));
+        assertEquals(timeline.size(), csvExport.size());
+        assertEquals(timeline.size(), printExport.size());
+        send(post("/patient/timeline/export"), patient, Map.of("format", "UNSUPPORTED"))
+                .andExpect(status().isBadRequest());
+        send(post("/patient/timeline/export"), doctor, Map.of("format", "CSV"))
+                .andExpect(status().isForbidden());
 
         String sharedTimelinePath = "/patient/timeline/shared/" + patientId;
         mvc.perform(get(sharedTimelinePath).header("Authorization", "Bearer " + otherDoctor))
@@ -1818,6 +1828,11 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 .anyMatch(event -> event.getActorId().equals(users.findByEmail("timeline-doctor@example.com")
                         .orElseThrow().getId())
                         && event.getAction().equals("SHARED_PATIENT_HEALTH_TIMELINE_READ")));
+        List<String> exportActions = auditEvents
+                .findByResourceTypeAndResourceIdOrderByIdAsc("PATIENT_HEALTH_TIMELINE", patientId).stream()
+                .map(AuditEvent::getAction).toList();
+        assertTrue(exportActions.contains("PATIENT_HEALTH_TIMELINE_EXPORTED_CSV"));
+        assertTrue(exportActions.contains("PATIENT_HEALTH_TIMELINE_EXPORTED_PRINT"));
         mvc.perform(delete("/patients/me/medical-history/access-grants/" + grantId)
                         .header("Authorization", "Bearer " + patient))
                 .andExpect(status().isNoContent());

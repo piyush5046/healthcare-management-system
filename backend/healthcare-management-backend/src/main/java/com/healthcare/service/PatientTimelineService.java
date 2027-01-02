@@ -33,6 +33,8 @@ public class PatientTimelineService {
         REFERRAL, PREVENTIVE_CARE, FOLLOW_UP_TASK
     }
 
+    public enum ExportFormat { CSV, PRINT }
+
     public record TimelineEntry(String id, Category category, Instant occurredAt, Long appointmentId,
                                 String title, String detail, String status, LocalDate dueDate) { }
 
@@ -67,6 +69,14 @@ public class PatientTimelineService {
     public List<TimelineEntry> patientTimeline(Authentication auth) {
         Long patientId = (Long) auth.getPrincipal();
         audit.record(patientId, "PATIENT_HEALTH_TIMELINE_READ", "PATIENT_HEALTH_TIMELINE", patientId);
+        return timelineFor(patientId);
+    }
+
+    @Transactional
+    public List<TimelineEntry> exportPatientTimeline(ExportFormat format, Authentication auth) {
+        Long patientId = (Long) auth.getPrincipal();
+        audit.record(patientId, "PATIENT_HEALTH_TIMELINE_EXPORTED_" + format.name(),
+                "PATIENT_HEALTH_TIMELINE", patientId);
         return timelineFor(patientId);
     }
 
