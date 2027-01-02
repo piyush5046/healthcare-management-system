@@ -400,6 +400,86 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
+    void patientsSeeOnlyTheirCliniciansSuccessfulHistoryAndTimelineReads() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("record-access-patient@example.com");
+        register("record-access-other@example.com");
+        String patient = login("record-access-patient@example.com", "patient-password-123");
+        String other = login("record-access-other@example.com", "patient-password-123");
+        long patientId = users.findByEmail("record-access-patient@example.com").orElseThrow().getId();
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "record-access-doctor@example.com", "password", "activity-doctor-password-123",
+                "name", "Activity Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("record-access-doctor@example.com", "activity-doctor-password-123");
+        long doctorUserId = users.findByEmail("record-access-doctor@example.com").orElseThrow().getId();
+        String path = "/patients/me/medical-history/access-activity";
+        String history = "/doctors/me/patients/" + patientId + "/medical-history";
+        String timeline = "/patient/timeline/shared/" + patientId;
+
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mvc.perform(get(path).header("Authorization", "Bearer " + doctor)).andExpect(status().isForbidden());
+        mvc.perform(get(path).header("Authorization", "Bearer " + admin)).andExpect(status().isForbidden());
+        mvc.perform(get(history).header("Authorization", "Bearer " + doctor)).andExpect(status().isNotFound());
+        mvc.perform(get("/patients/me/medical-history").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk());
+        mvc.perform(get(path).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+
+        long grantId = body(send(post("/patients/me/medical-history/access-grants"), patient,
+                Map.of("doctorId", doctorId, "durationDays", 30)).andExpect(status().isCreated())).get("id").asLong();
+        mvc.perform(get(history).header("Authorization", "Bearer " + doctor)).andExpect(status().isOk());
+        mvc.perform(get(timeline).header("Authorization", "Bearer " + doctor)).andExpect(status().isOk());
+        auditEvents.saveAndFlush(new AuditEvent(doctorUserId, "MEDICAL_HISTORY_READ", "OTHER_RESOURCE", patientId));
+        mvc.perform(get(path).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string(
+                        "Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.content[0].doctorName").value("Activity Doctor"))
+                .andExpect(jsonPath("$.content[0].type").value("TIMELINE"))
+                .andExpect(jsonPath("$.content[1].type").value("MEDICAL_HISTORY"))
+                .andExpect(jsonPath("$.content[0].accessedAt").exists());
+        mvc.perform(get(path).param("type", "MEDICAL_HISTORY").param("doctorId", Long.toString(doctorId))
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1));
+        mvc.perform(get(path).param("type", "TIMELINE").param("doctorId", Long.toString(doctorId + 100000))
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+        mvc.perform(get(path).header("Authorization", "Bearer " + other))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+        long otherId = users.findByEmail("record-access-other@example.com").orElseThrow().getId();
+        send(post("/patients/me/medical-history/access-grants"), other,
+                Map.of("doctorId", doctorId, "durationDays", 30)).andExpect(status().isCreated());
+        mvc.perform(get("/doctors/me/patients/" + otherId + "/medical-history")
+                .header("Authorization", "Bearer " + doctor)).andExpect(status().isOk());
+        mvc.perform(get(path).header("Authorization", "Bearer " + other))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1));
+        mvc.perform(get(path).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(2));
+        mvc.perform(get(path).param("type", "INVALID").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(path).param("page", "-1").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(path).param("doctorId", "0").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isBadRequest());
+
+        mvc.perform(delete("/patients/me/medical-history/access-grants/" + grantId)
+                .header("Authorization", "Bearer " + patient)).andExpect(status().isNoContent());
+        mvc.perform(get(history).header("Authorization", "Bearer " + doctor)).andExpect(status().isNotFound());
+        mvc.perform(get(path).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(2));
+        for (int i = 0; i < 20; i++) {
+            auditEvents.save(new AuditEvent(doctorUserId, "MEDICAL_HISTORY_READ", "PATIENT_MEDICAL_HISTORY", patientId));
+        }
+        auditEvents.flush();
+        mvc.perform(get(path).param("page", "1").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(22))
+                .andExpect(jsonPath("$.totalPages").value(2))
+                .andExpect(jsonPath("$.content.length()").value(2));
+    }
+
+    @Test
     void allergyReportsRequirePatientGrantAndExplicitClinicianConfirmation() throws Exception {
         String admin = login("admin@example.com", "admin-password-123");
         register("allergy-report-patient@example.com");

@@ -1,6 +1,6 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { ApiService } from '../core/api.service';
 import { AuthService } from '../core/auth.service';
 import { ProfilePage } from './profile.page';
@@ -29,6 +29,9 @@ describe('patient medical history', () => {
     api.get.mockReset().mockImplementation((path: string) => {
       if (path === '/patients/me') return of({ id: 1, name: 'Demo Patient', phone: null });
       if (path === '/patients/me/medical-history/access-grants') return of(patientGrants);
+      if (path.startsWith('/patients/me/medical-history/access-activity?')) {
+        return of({ content: [], page: 0, totalPages: 0, totalElements: 0 });
+      }
       if (path === '/patients/me/fhir-shares') return of([]);
       if (path === '/doctors') return of([{ id: 5, name: 'Dr. Demo', specialization: 'General' }]);
       if (path === '/patients/me/medical-history/allergy-reconciliation') return of([]);
@@ -161,6 +164,9 @@ describe('patient medical history', () => {
       }
       if (path === '/patients/me') return of({ id: 1, name: 'Demo Patient', phone: null });
       if (path === '/patients/me/medical-history/access-grants') return of([]);
+      if (path.startsWith('/patients/me/medical-history/access-activity?')) {
+        return of({ content: [], page: 0, totalPages: 0, totalElements: 0 });
+      }
       if (path === '/doctors') return of([]);
       if (path === '/patients/me/medical-history/allergy-reconciliation') return of([]);
       return of({ allergies: 'Penicillin', conditions: 'Asthma' });
@@ -174,6 +180,103 @@ describe('patient medical history', () => {
     const root: HTMLElement = fixture.nativeElement;
     expect(root.textContent).toContain('2 successful accesses');
     expect(root.textContent).toContain('Opened');
+  });
+
+  it('filters clinician access activity and revokes an active grant', async () => {
+    patientGrants = [grant];
+    const originalGet = api.get.getMockImplementation()!;
+    api.get.mockImplementation((path: string) => {
+      if (path.startsWith('/patients/me/medical-history/access-activity?')) {
+        return of({
+          content: [{ id: 1, doctorId: 5, doctorName: 'Dr. Demo',
+            type: 'TIMELINE', accessedAt: '2027-01-02T10:00:00Z' }],
+          page: 0, totalPages: 1, totalElements: 1,
+        });
+      }
+      return originalGet(path);
+    });
+    const fixture = TestBed.createComponent(ProfilePage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.textContent).toContain('Shared timeline');
+    expect(root.textContent).toContain('Dr. Demo');
+
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(Array.from(root.querySelectorAll('select[name="activityDoctor"] option'))
+        .some(option => option.textContent?.trim() === 'Dr. Demo')).toBe(true);
+    });
+    const doctor = root.querySelector<HTMLSelectElement>('select[name="activityDoctor"]')!;
+    doctor.value = Array.from(doctor.options).find(option => option.textContent?.trim() === 'Dr. Demo')!.value;
+    doctor.dispatchEvent(new Event('change'));
+    const type = root.querySelector<HTMLSelectElement>('select[name="activityType"]')!;
+    type.value = 'TIMELINE';
+    type.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    root.querySelector<HTMLFormElement>('form.activity-filter-form')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(api.get).toHaveBeenCalledWith(
+      '/patients/me/medical-history/access-activity?page=0&doctorId=5&type=TIMELINE',
+    );
+
+    Array.from(root.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.trim() === 'Revoke access for Dr. Demo')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(api.delete).toHaveBeenCalledWith('/patients/me/medical-history/access-grants/9');
+    expect(root.textContent).toContain('Access to Dr. Demo was revoked.');
+    expect(root.textContent).not.toContain('Revoke access for Dr. Demo');
+  });
+
+  it('shows an error when access activity cannot be loaded', async () => {
+    const originalGet = api.get.getMockImplementation()!;
+    api.get.mockImplementation((path: string) => path.startsWith('/patients/me/medical-history/access-activity?')
+      ? throwError(() => new Error('unavailable')) : originalGet(path));
+    const fixture = TestBed.createComponent(ProfilePage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Something went wrong.');
+    expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('No matching activity');
+  });
+
+  it('keeps the applied activity filters while paging', async () => {
+    const originalGet = api.get.getMockImplementation()!;
+    api.get.mockImplementation((path: string) => {
+      if (path.startsWith('/patients/me/medical-history/access-activity?')) {
+        return of({ content: [], page: path.includes('page=1') ? 1 : 0, totalPages: 2, totalElements: 21 });
+      }
+      return originalGet(path);
+    });
+    const fixture = TestBed.createComponent(ProfilePage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const type = root.querySelector<HTMLSelectElement>('select[name="activityType"]')!;
+    type.value = 'TIMELINE';
+    type.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    root.querySelector<HTMLFormElement>('form.activity-filter-form')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    type.value = 'MEDICAL_HISTORY';
+    type.dispatchEvent(new Event('change'));
+    Array.from(root.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.trim() === 'Next')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(api.get).toHaveBeenLastCalledWith('/patients/me/medical-history/access-activity?page=1&type=TIMELINE');
+    expect(root.textContent).toContain('Page 2 of 2');
+    Array.from(root.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.trim() === 'Previous')!.click();
+    await fixture.whenStable();
+    expect(api.get).toHaveBeenLastCalledWith('/patients/me/medical-history/access-activity?page=0&type=TIMELINE');
   });
 
   it('sends allergy reports only to a doctor with active access without changing the existing list', async () => {

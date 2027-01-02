@@ -6,7 +6,7 @@ import { firstValueFrom } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { AuthService } from '../core/auth.service';
 import {
-  AllergyReconciliationReport, Doctor, PatientFhirShare, PatientMedicalHistory,
+  AllergyReconciliationReport, Doctor, PatientAccessActivityPage, PatientFhirShare, PatientMedicalHistory,
   PatientMedicalHistoryAccessGrant, PatientProfile, TimelineCategory,
 } from '../core/models';
 
@@ -138,6 +138,57 @@ import {
       }
     </section>
     <section class="card narrow-card medical-history-card">
+      <div class="eyebrow">YOUR PRIVACY</div><h2>Clinician access activity</h2>
+      <p class="muted">Successful doctor reads of your medical history and shared timeline appear here.
+        FHIR share openings are listed separately below. Other record access is not included.</p>
+      <form class="form-stack activity-filter-form" (ngSubmit)="applyActivityFilters()">
+        <label>Doctor
+          <select name="activityDoctor" [(ngModel)]="activityDoctorId">
+            <option [ngValue]="null">All doctors</option>
+            @for (doctor of doctors(); track doctor.id) {
+              <option [ngValue]="doctor.id">{{ doctor.name }}</option>
+            }
+          </select>
+        </label>
+        <label>Record
+          <select name="activityType" [(ngModel)]="activityType">
+            <option value="">All records</option>
+            <option value="MEDICAL_HISTORY">Medical history</option>
+            <option value="TIMELINE">Shared timeline</option>
+          </select>
+        </label>
+        <button class="button subtle" type="submit" [disabled]="activityLoading()">Apply filters</button>
+      </form>
+      @if (activityError()) { <div class="notice error" role="alert">{{ activityError() }}</div> }
+      @if (sharingError()) { <p class="notice error" role="alert">{{ sharingError() }}</p> }
+      @if (sharingSuccess()) { <p class="notice success" role="status">{{ sharingSuccess() }}</p> }
+      @if (activityLoading()) { <div class="loading">Loading access activity…</div> }
+      @else if (activityPage(); as activity) {
+        @if (activity.content.length === 0) {
+          <div class="empty"><strong>No matching activity</strong></div>
+        }
+        @for (entry of activity.content; track entry.id) {
+          <div class="detail-section">
+            <strong>{{ entry.doctorName }}</strong>
+            <small>{{ entry.type === 'MEDICAL_HISTORY' ? 'Medical history' : 'Shared timeline' }} · {{ entry.accessedAt | date:'medium' }}</small>
+            @if (activeGrantFor(entry.doctorId); as grant) {
+              <button class="button subtle" type="button" (click)="revokeAccess(grant)"
+                      [disabled]="sharingBusy()">Revoke access for {{ entry.doctorName }}</button>
+            }
+          </div>
+        }
+        @if (activity.totalPages > 1) {
+          <div>
+            <button class="button subtle" type="button" (click)="loadAccessActivity(activity.page - 1)"
+                    [disabled]="activity.page === 0">Previous</button>
+            <span> Page {{ activity.page + 1 }} of {{ activity.totalPages }} </span>
+            <button class="button subtle" type="button" (click)="loadAccessActivity(activity.page + 1)"
+                    [disabled]="activity.page + 1 >= activity.totalPages">Next</button>
+          </div>
+        }
+      }
+    </section>
+    <section class="card narrow-card medical-history-card">
       <div class="eyebrow">FHIR R4 SHARING</div><h2>Share selected timeline records</h2>
       <p class="notice warning">The recipient must sign in to an active doctor account with a verified email matching the address you enter.
         This account check does not verify professional licensure. Revocation cannot retract data already downloaded.
@@ -229,6 +280,9 @@ export class ProfilePage implements OnInit {
   protected readonly sharingSuccess = signal('');
   protected readonly doctors = signal<Doctor[]>([]);
   protected readonly grants = signal<PatientMedicalHistoryAccessGrant[]>([]);
+  protected readonly activityPage = signal<PatientAccessActivityPage | null>(null);
+  protected readonly activityLoading = signal(true);
+  protected readonly activityError = signal('');
   protected readonly allergyReports = signal<AllergyReconciliationReport[]>([]);
   protected readonly allergyReportsLoading = signal(true);
   protected readonly allergyReportBusy = signal(false);
@@ -257,6 +311,10 @@ export class ProfilePage implements OnInit {
   protected conditions = '';
   protected selectedDoctorId: number | null = null;
   protected durationDays = 30;
+  protected activityDoctorId: number | null = null;
+  protected activityType: '' | 'MEDICAL_HISTORY' | 'TIMELINE' = '';
+  private appliedActivityDoctorId: number | null = null;
+  private appliedActivityType: '' | 'MEDICAL_HISTORY' | 'TIMELINE' = '';
   protected selectedAllergyDoctorId: number | null = null;
   protected allergyReportType: AllergyReconciliationReport['reportType'] = 'MISSING';
   protected allergen = '';
@@ -270,12 +328,37 @@ export class ProfilePage implements OnInit {
   async ngOnInit(): Promise<void> {
     await Promise.all([
       this.loadProfile(), this.loadMedicalHistory(), this.loadSharing(), this.loadAllergyReports(),
-      this.loadFhirShares(),
+      this.loadFhirShares(), this.loadAccessActivity(0),
     ]);
     this.loading.set(false);
   }
   protected activeGrants(): PatientMedicalHistoryAccessGrant[] {
     return this.grants().filter(grant => grant.status === 'ACTIVE');
+  }
+  protected activeGrantFor(doctorId: number): PatientMedicalHistoryAccessGrant | undefined {
+    return this.activeGrants().find(grant => grant.doctorId === doctorId);
+  }
+  protected applyActivityFilters(): void {
+    this.appliedActivityDoctorId = this.activityDoctorId;
+    this.appliedActivityType = this.activityType;
+    void this.loadAccessActivity(0);
+  }
+  protected async loadAccessActivity(page: number): Promise<void> {
+    this.activityLoading.set(true);
+    this.activityError.set('');
+    const params = new URLSearchParams({ page: String(page) });
+    if (this.appliedActivityDoctorId !== null) params.set('doctorId', String(this.appliedActivityDoctorId));
+    if (this.appliedActivityType) params.set('type', this.appliedActivityType);
+    try {
+      this.activityPage.set(await firstValueFrom(
+        this.api.get<PatientAccessActivityPage>(`/patients/me/medical-history/access-activity?${params}`),
+      ));
+    } catch (error: unknown) {
+      this.activityPage.set(null);
+      this.activityError.set(errorMessage(error));
+    } finally {
+      this.activityLoading.set(false);
+    }
   }
   protected categoryLabel(category: TimelineCategory): string {
     return this.fhirShareCategories.find(item => item.value === category)?.label ?? category;

@@ -11,8 +11,41 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface AuditEventRepository extends JpaRepository<AuditEvent, Long> {
+    interface PatientAccessActivity {
+        Long getId();
+        Long getDoctorId();
+        String getDoctorName();
+        String getAction();
+        Instant getCreatedAt();
+    }
+
     List<AuditEvent> findByResourceTypeAndResourceIdOrderByIdAsc(String resourceType, Long resourceId);
     List<AuditEvent> findByResourceTypeAndResourceIdInOrderByIdAsc(String resourceType, Collection<Long> resourceIds);
+
+    @Query(value = """
+            SELECT event.id AS id, doctor.id AS doctorId, doctor.name AS doctorName,
+                   event.action AS action, event.createdAt AS createdAt
+            FROM AuditEvent event JOIN Doctor doctor ON doctor.user.id = event.actorId
+            WHERE event.resourceId = :patientId
+              AND ((event.action = 'MEDICAL_HISTORY_READ' AND event.resourceType = 'PATIENT_MEDICAL_HISTORY')
+                OR (event.action = 'SHARED_PATIENT_HEALTH_TIMELINE_READ'
+                    AND event.resourceType = 'PATIENT_HEALTH_TIMELINE'))
+              AND (:doctorId IS NULL OR doctor.id = :doctorId)
+              AND (:action IS NULL OR event.action = :action)
+            ORDER BY event.createdAt DESC, event.id DESC
+            """,
+            countQuery = """
+            SELECT COUNT(event)
+            FROM AuditEvent event JOIN Doctor doctor ON doctor.user.id = event.actorId
+            WHERE event.resourceId = :patientId
+              AND ((event.action = 'MEDICAL_HISTORY_READ' AND event.resourceType = 'PATIENT_MEDICAL_HISTORY')
+                OR (event.action = 'SHARED_PATIENT_HEALTH_TIMELINE_READ'
+                    AND event.resourceType = 'PATIENT_HEALTH_TIMELINE'))
+              AND (:doctorId IS NULL OR doctor.id = :doctorId)
+              AND (:action IS NULL OR event.action = :action)
+            """)
+    Page<PatientAccessActivity> findPatientAccessActivity(@Param("patientId") Long patientId,
+            @Param("doctorId") Long doctorId, @Param("action") String action, Pageable pageable);
 
     @Query(value = """
             SELECT auditEvent
