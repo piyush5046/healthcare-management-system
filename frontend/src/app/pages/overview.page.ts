@@ -6,7 +6,7 @@ import { firstValueFrom, forkJoin, of } from 'rxjs';
 import { localDate } from '../core/appointment-slots';
 import { ApiService, errorMessage } from '../core/api.service';
 import { AuthService } from '../core/auth.service';
-import { Appointment, Doctor, DoctorFollowUpTask, Notification, PatientCareOverview } from '../core/models';
+import { Appointment, CareAction, Doctor, Notification, PatientCareOverview } from '../core/models';
 
 @Component({
   imports: [CommonModule, FormsModule, RouterLink],
@@ -52,10 +52,18 @@ import { Appointment, Doctor, DoctorFollowUpTask, Notification, PatientCareOverv
                 <div class="list-row"><div class="list-avatar">✚</div><div class="row-main"><strong>{{ appointment.doctorName }}</strong><small>{{ appointment.startsAt | date:'medium' }} · {{ appointment.status }}</small></div><a class="text-link" [routerLink]="['/appointments']" [queryParams]="{ appointmentId: appointment.id }">Visit →</a></div>
               }
             </section>
-            <section class="card"><div class="card-header"><div><div class="eyebrow">YOUR NEXT STEPS</div><h2>Open follow-up tasks</h2></div><span class="count-pill">{{ care.openTasks.length }}</span></div>
-              @if (care.openTasks.length === 0) { <div class="empty"><strong>No open tasks</strong><p>Tasks shared by your doctor will appear here.</p></div> }
-              @for (task of care.openTasks; track task.id) {
-                <div class="list-row"><div class="list-avatar">✓</div><div class="row-main"><strong>{{ task.title }}</strong><small>Due {{ task.dueDate | date:'mediumDate':'UTC' }} · {{ task.status === 'NEEDS_HELP' ? 'Needs help' : 'Open' }}</small></div><a class="text-link" [routerLink]="['/appointments']" [queryParams]="{ appointmentId: task.appointmentId }">Task →</a></div>
+            <section class="card"><div class="card-header"><div><div class="eyebrow">YOUR NEXT STEPS</div><h2>Care action plan</h2></div><span class="count-pill">{{ care.actionItems.length }}</span></div>
+              @if (care.actionItems.length === 0) { <div class="empty"><strong>No open care-plan items</strong><p>New clinician-shared tasks and care updates will appear here.</p></div> }
+              @for (item of care.actionItems; track item.id) {
+                <div class="list-row">
+                  <div class="list-avatar">{{ item.state === 'ACTION_REQUIRED' ? '!' : item.state === 'SCHEDULED' ? '▦' : '…' }}</div>
+                  <div class="row-main"><strong>{{ item.title }}</strong>
+                    <small>{{ actionCategoryLabel(item.category) }} · {{ item.overdue ? 'Overdue' : item.dueDate ? 'Due ' + (item.dueDate | date:'mediumDate':'UTC') : 'No due date' }} · Owner: {{ item.ownerName }}</small>
+                    @if (item.detail) { <small>{{ item.detail }}</small> }
+                  </div>
+                  <span class="badge" [class]="item.state.toLowerCase()">{{ actionStateLabel(item.state) }}</span>
+                  <a class="text-link" [routerLink]="actionRoute(item)" [queryParams]="actionQuery(item)">{{ actionLinkLabel(item) }} →</a>
+                </div>
               }
             </section>
             <section class="card"><div class="card-header"><div><div class="eyebrow">RECENT RESULTS</div><h2>Lab results</h2></div><span class="count-pill">{{ care.recentResults.length }}</span></div>
@@ -73,10 +81,15 @@ import { Appointment, Doctor, DoctorFollowUpTask, Notification, PatientCareOverv
           </div>
         }
         @if (auth.account()?.role === 'DOCTOR') {
-          <section class="card doctor-task-queue"><div class="card-header"><div><div class="eyebrow">FOLLOW-UP QUEUE</div><h2>Needs attention</h2></div><span class="count-pill">{{ doctorTaskQueue().length }}</span></div>
-            @if (doctorTaskQueue().length === 0) { <div class="empty"><strong>No follow-up tasks need attention</strong><p>Tasks needing help or past their due date will appear here.</p></div> }
-            @for (task of doctorTaskQueue(); track task.id) {
-              <div class="list-row"><div class="list-avatar">!</div><div class="row-main"><strong>{{ task.title }}</strong><small>Patient #{{ task.patientId }} · Appointment #{{ task.appointmentId }} · Due {{ task.dueDate | date:'mediumDate':'UTC' }}</small>@if (task.description) { <small>{{ task.description }}</small> }</div><span class="badge" [class]="task.status.toLowerCase()">{{ task.status === 'NEEDS_HELP' ? 'Needs help' : 'Overdue' }}</span><a class="text-link" [routerLink]="['/appointments']" [queryParams]="{ appointmentId: task.appointmentId }">Review →</a></div>
+          <section class="card doctor-task-queue"><div class="card-header"><div><div class="eyebrow">CARE ACTION QUEUE</div><h2>Needs attention</h2></div><span class="count-pill">{{ doctorActionItems().length }}</span></div>
+            @if (doctorActionItems().length === 0) { <div class="empty"><strong>No care actions need attention</strong><p>Overdue tasks, patient questions, and reviews will appear here.</p></div> }
+            @for (item of doctorActionItems(); track item.id) {
+              <div class="list-row">
+                <div class="list-avatar">!</div>
+                <div class="row-main"><strong>{{ item.title }}</strong><small>Patient #{{ item.patientId }} · {{ actionCategoryLabel(item.category) }}@if (item.dueDate) { · Due {{ item.dueDate | date:'mediumDate':'UTC' }} }</small>@if (item.detail) { <small>{{ item.detail }}</small> }</div>
+                <span class="badge" [class]="item.overdue ? 'overdue' : 'open'">{{ item.overdue ? 'Overdue' : 'Needs review' }}</span>
+                <a class="text-link" [routerLink]="actionRoute(item)" [queryParams]="actionQuery(item)">Review →</a>
+              </div>
             }
           </section>
         }
@@ -96,7 +109,7 @@ export class OverviewPage implements OnInit {
   protected readonly doctors = signal<Doctor[]>([]);
   protected readonly unread = signal(0);
   protected readonly patientCare = signal<PatientCareOverview | null>(null);
-  protected readonly doctorTaskQueue = signal<DoctorFollowUpTask[]>([]);
+  protected readonly doctorActionItems = signal<CareAction[]>([]);
   protected readonly loading = signal(true);
   protected readonly error = signal('');
   protected fromDate = '';
@@ -174,6 +187,31 @@ export class OverviewPage implements OnInit {
     const safeText = /^[\s\u0000-\u001f]*[=+\-@]/.test(text) ? `'${text}` : text;
     return `"${safeText.replaceAll('"', '""')}"`;
   }
+  protected actionCategoryLabel(category: CareAction['category']): string {
+    return category === 'FOLLOW_UP_TASK' ? 'Follow-up task'
+      : category === 'LAB_RESULT_QUESTION' ? 'Lab result question'
+        : category === 'MEDICATION_RECONCILIATION' ? 'Medication reconciliation'
+          : category === 'PREVENTIVE_CARE' ? 'Preventive care' : 'Specialist referral';
+  }
+  protected actionStateLabel(state: CareAction['state']): string {
+    return state === 'ACTION_REQUIRED' ? 'Action required'
+      : state === 'WAITING_FOR_CLINICIAN' ? 'Waiting for clinician' : 'Scheduled';
+  }
+  protected actionRoute(item: CareAction): string {
+    return item.category === 'FOLLOW_UP_TASK' || item.category === 'LAB_RESULT_QUESTION' ? '/appointments'
+      : item.category === 'MEDICATION_RECONCILIATION' ? '/medications'
+        : item.category === 'PREVENTIVE_CARE' ? '/preventive-care' : '/referrals';
+  }
+  protected actionQuery(item: CareAction): { appointmentId: number } | null {
+    return item.category === 'FOLLOW_UP_TASK' || item.category === 'LAB_RESULT_QUESTION'
+      ? { appointmentId: item.appointmentId } : null;
+  }
+  protected actionLinkLabel(item: CareAction): string {
+    return item.category === 'FOLLOW_UP_TASK' ? 'Open task'
+      : item.category === 'LAB_RESULT_QUESTION' ? 'View question'
+        : item.category === 'MEDICATION_RECONCILIATION' ? 'Review medication'
+          : item.category === 'PREVENTIVE_CARE' ? 'View item' : 'View referral';
+  }
   protected async load(): Promise<void> {
     this.loading.set(true);
     this.error.set('');
@@ -184,14 +222,14 @@ export class OverviewPage implements OnInit {
         notifications: this.api.get<Notification[]>('/notifications'),
         patientCare: this.auth.account()?.role === 'PATIENT'
           ? this.api.get<PatientCareOverview>('/care-overview') : of(null),
-        doctorTaskQueue: this.auth.account()?.role === 'DOCTOR'
-          ? this.api.get<DoctorFollowUpTask[]>('/doctor/follow-up-task-queue') : of([] as DoctorFollowUpTask[]),
+        doctorActionItems: this.auth.account()?.role === 'DOCTOR'
+          ? this.api.get<CareAction[]>('/doctor/care-action-plan') : of([] as CareAction[]),
       }));
       this.appointments.set(data.appointments.sort((a, b) => b.startsAt.localeCompare(a.startsAt)));
       this.doctors.set(data.doctors);
       this.unread.set(data.notifications.filter(n => !n.readAt).length);
       this.patientCare.set(data.patientCare);
-      this.doctorTaskQueue.set(data.doctorTaskQueue);
+      this.doctorActionItems.set(data.doctorActionItems);
     } catch (error: unknown) {
       this.error.set(errorMessage(error));
     } finally {

@@ -26,7 +26,7 @@ describe('overview page', () => {
         { id: 2, name: 'Dr. Sam', specialization: 'Cardiology', timezone: 'UTC' },
       ]);
       if (path === '/care-overview') return of({
-        upcomingAppointments: [], recentResults: [], recentSummaries: [], openTasks: [],
+        upcomingAppointments: [], recentResults: [], recentSummaries: [], openTasks: [], actionItems: [],
       });
       return of([]);
     });
@@ -159,7 +159,7 @@ describe('overview page', () => {
     expect(root.querySelector('input[name="adminFromDate"]')).toBeNull();
   });
 
-  it('shows patients appointments, results, summaries, and open tasks together', async () => {
+  it('shows the unified patient action plan with owners and workflow links', async () => {
     auth.account.set({ id: 7, email: 'patient@example.test', role: 'PATIENT' });
     api.get.mockImplementation((path: string) => {
       if (path === '/appointments') return of(appointments);
@@ -182,6 +182,27 @@ describe('overview page', () => {
           dueDate: '2090-01-06', status: 'OPEN', createdAt: '2090-01-02T10:00:00Z',
           updatedAt: '2090-01-02T10:00:00Z', completedAt: null,
         }],
+        actionItems: [
+          {
+            id: 'FOLLOW_UP_TASK-11', category: 'FOLLOW_UP_TASK', sourceId: 11,
+            appointmentId: 30, patientId: 7, title: 'Review care plan',
+            detail: 'Synthetic task detail', dueDate: '2090-01-06',
+            createdAt: '2090-01-02T10:00:00Z', state: 'ACTION_REQUIRED',
+            owner: 'PATIENT', ownerName: 'You', overdue: false,
+          },
+          {
+            id: 'MEDICATION_RECONCILIATION-12', category: 'MEDICATION_RECONCILIATION',
+            sourceId: 12, appointmentId: 30, patientId: 7, title: 'Medication status · Demo medicine',
+            detail: 'Clinician follow-up note', dueDate: null, createdAt: '2090-01-02T11:00:00Z',
+            state: 'ACTION_REQUIRED', owner: 'PATIENT', ownerName: 'You', overdue: false,
+          },
+          {
+            id: 'LAB_RESULT_QUESTION-13', category: 'LAB_RESULT_QUESTION', sourceId: 13,
+            appointmentId: 30, patientId: 7, title: 'Lab result question · Synthetic panel',
+            detail: 'Waiting for a response', dueDate: null, createdAt: '2090-01-02T12:00:00Z',
+            state: 'WAITING_FOR_CLINICIAN', owner: 'CLINICIAN', ownerName: 'Dr. Alex', overdue: false,
+          },
+        ],
       });
       return of([]);
     });
@@ -196,25 +217,32 @@ describe('overview page', () => {
     expect(root.textContent).toContain('Synthetic result');
     expect(root.textContent).toContain('Synthetic visit summary');
     expect(root.textContent).toContain('Review care plan');
+    expect(root.textContent).toContain('Care action plan');
+    expect(root.textContent).toContain('Clinician follow-up note');
+    expect(root.textContent).toContain('Waiting for clinician');
+    expect(root.textContent).toContain('Owner: Dr. Alex');
     expect(root.querySelector('a[href*="appointmentId=31"]')).not.toBeNull();
     expect(root.querySelector('a[href*="appointmentId=30"]')).not.toBeNull();
+    expect(root.querySelector('a[href="/medications"]')).not.toBeNull();
   });
 
-  it('shows doctors follow-up tasks needing help or overdue', async () => {
+  it('shows clinicians a cross-workflow queue of items needing attention', async () => {
     auth.account.set({ id: 3, email: 'doctor@example.test', role: 'DOCTOR' });
     api.get.mockImplementation((path: string) => {
       if (path === '/appointments') return of(appointments);
       if (path === '/doctors') return of([]);
-      if (path === '/doctor/follow-up-task-queue') return of([
+      if (path === '/doctor/care-action-plan') return of([
         {
-          id: 21, appointmentId: 41, patientId: 8, title: 'Review requested',
-          description: null, dueDate: '2090-01-06', status: 'NEEDS_HELP', overdue: false,
-          createdAt: '2090-01-02T10:00:00Z', updatedAt: '2090-01-02T10:00:00Z', completedAt: null,
+          id: 'FOLLOW_UP_TASK-21', category: 'FOLLOW_UP_TASK', sourceId: 21,
+          appointmentId: 41, patientId: 8, title: 'Review requested', detail: 'Patient requested help.',
+          dueDate: '2090-01-06', state: 'ACTION_REQUIRED', owner: 'CLINICIAN',
+          ownerName: 'You', overdue: false, createdAt: '2090-01-02T10:00:00Z',
         },
         {
-          id: 22, appointmentId: 42, patientId: 9, title: 'Past-due task',
-          description: 'Synthetic details', dueDate: '2090-01-01', status: 'OPEN', overdue: true,
-          createdAt: '2090-01-02T10:00:00Z', updatedAt: '2090-01-02T10:00:00Z', completedAt: null,
+          id: 'LAB_RESULT_QUESTION-22', category: 'LAB_RESULT_QUESTION', sourceId: 22,
+          appointmentId: 42, patientId: 9, title: 'Lab result question · Synthetic panel',
+          detail: 'Synthetic question', dueDate: null, state: 'ACTION_REQUIRED',
+          owner: 'CLINICIAN', ownerName: 'You', overdue: true, createdAt: '2090-01-02T11:00:00Z',
         },
       ]);
       return of([]);
@@ -226,9 +254,9 @@ describe('overview page', () => {
     const root: HTMLElement = fixture.nativeElement;
 
     expect(root.textContent).toContain('Needs attention');
+    expect(root.textContent).toContain('CARE ACTION QUEUE');
     expect(root.textContent).toContain('Review requested');
-    expect(root.textContent).toContain('Needs help');
-    expect(root.textContent).toContain('Past-due task');
+    expect(root.textContent).toContain('Lab result question · Synthetic panel');
     expect(root.textContent).toContain('Overdue');
     expect(root.querySelector('a[href*="appointmentId=41"]')).not.toBeNull();
   });

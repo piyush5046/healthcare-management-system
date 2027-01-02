@@ -210,11 +210,31 @@ export interface RecentVisitSummary {
   followUpDate: string | null;
   updatedAt: string;
 }
+export type CareActionCategory = 'FOLLOW_UP_TASK' | 'LAB_RESULT_QUESTION' |
+  'MEDICATION_RECONCILIATION' | 'PREVENTIVE_CARE' | 'SPECIALIST_REFERRAL';
+export type CareActionState = 'ACTION_REQUIRED' | 'WAITING_FOR_CLINICIAN' | 'SCHEDULED';
+export type CareActionOwner = 'PATIENT' | 'CLINICIAN';
+export interface CareAction {
+  id: string;
+  category: CareActionCategory;
+  sourceId: number;
+  appointmentId: number;
+  patientId: number;
+  title: string;
+  detail: string | null;
+  dueDate: string | null;
+  createdAt: string;
+  state: CareActionState;
+  owner: CareActionOwner;
+  ownerName: string;
+  overdue: boolean;
+}
 export interface PatientCareOverview {
   upcomingAppointments: UpcomingCareAppointment[];
   recentResults: RecentLabResult[];
   recentSummaries: RecentVisitSummary[];
   openTasks: FollowUpTask[];
+  actionItems: CareAction[];
 }
 export interface DoctorFollowUpTask extends FollowUpTask {
   patientId: number;

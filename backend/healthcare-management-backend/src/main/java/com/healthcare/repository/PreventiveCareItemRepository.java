@@ -1,6 +1,7 @@
 package com.healthcare.repository;
 
 import com.healthcare.entity.PreventiveCareItem;
+import com.healthcare.entity.PreventiveCareItem.Status;
 import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
@@ -14,6 +15,15 @@ public interface PreventiveCareItemRepository extends JpaRepository<PreventiveCa
     List<PreventiveCareItem> findByAppointmentIdOrderByDueDateAscIdAsc(Long appointmentId);
 
     List<PreventiveCareItem> findByAppointmentPatientIdOrderByDueDateAscIdAsc(Long patientId, Pageable pageable);
+
+    @Query("select item from PreventiveCareItem item " +
+            "join fetch item.appointment appointment " +
+            "join fetch appointment.doctor " +
+            "where appointment.patient.id = :patientId and item.status in :statuses " +
+            "order by item.dueDate asc, item.id asc")
+    List<PreventiveCareItem> findActionableForPatient(@Param("patientId") Long patientId,
+                                                      @Param("statuses") List<Status> statuses,
+                                                      Pageable pageable);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select item from PreventiveCareItem item where item.id = :id")

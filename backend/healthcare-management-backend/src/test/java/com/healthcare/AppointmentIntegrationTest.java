@@ -1699,13 +1699,24 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         assertEquals("Synthetic result", patientOverview.at("/recentResults/0/result").asText());
         assertEquals("Synthetic visit summary", patientOverview.at("/recentSummaries/0/summary").asText());
         assertEquals(2, patientOverview.path("openTasks").size());
+        assertEquals(2, patientOverview.path("actionItems").size());
+        assertEquals("FOLLOW_UP_TASK", patientOverview.at("/actionItems/0/category").asText());
+        assertTrue(patientOverview.at("/actionItems/0/overdue").asBoolean());
+        assertEquals("WAITING_FOR_CLINICIAN", patientOverview.at("/actionItems/1/state").asText());
 
         JsonNode doctorQueue = body(mvc.perform(get("/doctor/follow-up-task-queue")
                 .header("Authorization", "Bearer " + doctor)).andExpect(status().isOk()));
         assertEquals(2, doctorQueue.size());
         assertEquals("NEEDS_HELP", doctorQueue.get(0).path("status").asText());
         assertTrue(doctorQueue.get(1).path("overdue").asBoolean());
+        JsonNode doctorActionPlan = body(mvc.perform(get("/doctor/care-action-plan")
+                .header("Authorization", "Bearer " + doctor)).andExpect(status().isOk()));
+        assertEquals(2, doctorActionPlan.size());
+        assertEquals("FOLLOW_UP_TASK", doctorActionPlan.get(0).path("category").asText());
+        assertTrue(doctorActionPlan.get(0).path("overdue").asBoolean());
         mvc.perform(get("/doctor/follow-up-task-queue").header("Authorization", "Bearer " + otherPatient))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/doctor/care-action-plan").header("Authorization", "Bearer " + otherPatient))
                 .andExpect(status().isForbidden());
         mvc.perform(get("/care-overview").header("Authorization", "Bearer " + doctor))
                 .andExpect(status().isForbidden());
@@ -1713,6 +1724,7 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 .header("Authorization", "Bearer " + otherPatient)).andExpect(status().isOk()));
         assertEquals(0, otherPatientOverview.path("recentResults").size());
         assertEquals(0, otherPatientOverview.path("openTasks").size());
+        assertEquals(0, otherPatientOverview.path("actionItems").size());
     }
 
     @Test

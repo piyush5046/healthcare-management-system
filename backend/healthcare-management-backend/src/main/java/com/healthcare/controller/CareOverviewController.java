@@ -1,6 +1,7 @@
 package com.healthcare.controller;
 
 import com.healthcare.service.CareOverviewService;
+import com.healthcare.service.CareOverviewService.CareAction;
 import com.healthcare.service.CareOverviewService.DoctorFollowUpTask;
 import com.healthcare.service.CareOverviewService.PatientCareOverview;
 import java.util.List;
@@ -28,5 +29,11 @@ public class CareOverviewController {
     @PreAuthorize("hasRole('DOCTOR')")
     public List<DoctorFollowUpTask> doctorQueue(Authentication auth) {
         return overview.doctorQueue(auth);
+    }
+
+    @GetMapping("/doctor/care-action-plan")
+    @PreAuthorize("hasRole('DOCTOR')")
+    public List<CareAction> doctorActionPlan(Authentication auth) {
+        return overview.doctorActionPlan(auth);
     }
 }
