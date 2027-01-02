@@ -35,8 +35,10 @@ incorrect.
 - Patient acknowledgments of published lab results and clarification requests,
   with an assigned-doctor response queue, patient notifications and audited actions.
 - Appointment-linked specialist referrals with patient status tracking, receiving
-  doctor queues, scheduled specialist visit tracking, required completion
-  summaries shared with the patient and referring doctor, and audited updates.
+  doctor queues, direct booking of accepted referrals into specialist availability,
+  linked appointment tracking through reschedules and cancellations, required
+  completion summaries shared with the patient and referring doctor, and audited
+  updates.
 - Clinician-entered preventive-care items for screenings and vaccinations, with
   due dates, patient status tracking, notifications and audited updates. The app
   does not generate medical recommendations.
@@ -115,10 +117,11 @@ mvn spring-boot:run
 Flyway records baseline version 0, creates any missing demo tables and
 upgrades the legacy notification enum without deleting rows, then adds
 appointment reminders, waitlists and timed waitlist offers, lab-result
-acknowledgments and follow-up requests, specialist referrals, and preventive-care
-tracking. Remove the environment variable after the upgrade. A nonempty database
-without Flyway history is otherwise rejected. Do not baseline an unrelated or modified
-schema: `CREATE TABLE IF NOT EXISTS` does not verify its existing constraints
+acknowledgments and follow-up requests, specialist referrals and appointment
+links, and preventive-care tracking. Remove the environment variable after the
+upgrade. A nonempty database without Flyway history is otherwise rejected. Do
+not baseline an unrelated or modified schema: `CREATE TABLE IF NOT EXISTS` does
+not verify its existing constraints
 or indexes, and Hibernate validation is not a complete schema audit. An
 unsupported notification column stops migration and requires manual review.
 MySQL DDL is not transactional; if a migration fails, restore the backup before

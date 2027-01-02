@@ -17,7 +17,9 @@ import { Appointment, Doctor, PublicDoctorReview } from '../core/models';
     <div class="two-column"><section class="card"><div class="card-header"><div><div class="eyebrow">DIRECTORY</div><h2>Our doctors</h2></div><button class="button subtle" type="button" (click)="load()" [disabled]="loading()">Refresh</button></div>
       @if (loading()) { <div class="loading">Loading doctors…</div> } @else if (doctors().length === 0) { <div class="empty"><span class="empty-icon">✚</span><strong>No doctors yet</strong><p>An administrator can add a demo doctor.</p></div> }
       @for (doctor of doctors(); track doctor.id) {
-        <div class="list-row doctor-row"><div class="list-avatar">{{ doctor.name.charAt(0).toUpperCase() }}</div><div class="row-main"><strong>{{ doctor.name }}</strong><small>{{ doctor.specialization }} · Doctor #{{ doctor.id }}</small>@if ((doctor.reviewCount ?? 0) > 0) { <small class="doctor-rating" aria-label="Average patient rating">★ {{ doctor.averageRating | number:'1.1-1' }} · {{ doctor.reviewCount }} {{ doctor.reviewCount === 1 ? 'review' : 'reviews' }}</small> } @else { <small class="muted">No reviews yet</small> }</div><button class="button subtle" type="button" (click)="toggleReviews(doctor.id)" [attr.aria-expanded]="expandedReviewsDoctorId() === doctor.id" [disabled]="reviewLoadingId() !== null">{{ expandedReviewsDoctorId() === doctor.id ? 'Hide reviews' : 'Read reviews' }}</button>@if (auth.account()?.role === 'PATIENT') { <button class="button subtle" type="button" (click)="select(doctor.id)" [disabled]="busy()">Book</button> }</div>
+        <div class="list-row doctor-row"><div class="list-avatar">{{ doctor.name.charAt(0).toUpperCase() }}</div><div class="row-main"><strong>{{ doctor.name }}</strong><small>{{ doctor.specialization }} · Doctor #{{ doctor.id }}</small>@if ((doctor.reviewCount ?? 0) > 0) { <small class="doctor-rating" aria-label="Average patient rating">★ {{ doctor.averageRating | number:'1.1-1' }} · {{ doctor.reviewCount }} {{ doctor.reviewCount === 1 ? 'review' : 'reviews' }}</small> } @else { <small class="muted">No reviews yet</small> }</div><button class="button subtle" type="button" (click)="toggleReviews(doctor.id)" [attr.aria-expanded]="expandedReviewsDoctorId() === doctor.id" [disabled]="reviewLoadingId() !== null">{{ expandedReviewsDoctorId() === doctor.id ? 'Hide reviews' : 'Read reviews' }}</button>
+          @if (auth.account()?.role === 'PATIENT') { <button class="button subtle" type="button" (click)="select(doctor.id)" [disabled]="busy() || referralId !== null">Book</button> }
+        </div>
         @if (expandedReviewsDoctorId() === doctor.id) {
           <div class="doctor-reviews">
             @if (reviewLoadingId() === doctor.id) { <div class="loading">Loading reviews…</div> }
@@ -36,7 +38,8 @@ import { Appointment, Doctor, PublicDoctorReview } from '../core/models';
     </section>
     @if (auth.account()?.role === 'PATIENT') {
       <section class="card"><div class="eyebrow">MAKE AN APPOINTMENT</div><h2>Book a visit</h2><p class="muted">Choose a doctor and an available 30-minute slot.</p><form #bookingForm="ngForm" (ngSubmit)="book()" class="form-stack">
-        <label>Doctor<select name="doctor" required [ngModel]="doctorId" (ngModelChange)="select($event)" [disabled]="busy()"><option [ngValue]="null" disabled>Select a doctor</option>@for (doctor of doctors(); track doctor.id) { <option [ngValue]="doctor.id">{{ doctor.name }} · {{ doctor.specialization }}</option> }</select></label>
+        @if (referralId !== null) { <p class="notice">Booking a visit for accepted referral #{{ referralId }}. The referred specialist is selected for you.</p> }
+        <label>Doctor<select name="doctor" required [ngModel]="doctorId" (ngModelChange)="select($event)" [disabled]="busy() || referralId !== null"><option [ngValue]="null" disabled>Select a doctor</option>@for (doctor of doctors(); track doctor.id) { <option [ngValue]="doctor.id">{{ doctor.name }} · {{ doctor.specialization }}</option> }</select></label>
         <label>Local date<input name="date" type="date" required [(ngModel)]="date" (ngModelChange)="loadSlots()" [disabled]="busy()"></label>
         @if (slotsLoading()) { <div class="loading">Loading available slots…</div> } @else if (doctorId && date) {
           @if (slotsLoaded() && slots().length === 0) { <p class="muted">No available slots for this date.</p> }
@@ -77,6 +80,7 @@ export class DoctorsPage implements OnInit {
   protected readonly localTimeZone = localTimeZone;
   protected readonly formatLocalSlot = formatLocalSlot;
   private slotRequest = 0;
+  protected referralId: number | null = null;
   protected doctorId: number | null = null;
   protected date = localDate(new Date());
   protected startsAt = '';
@@ -90,15 +94,33 @@ export class DoctorsPage implements OnInit {
       const doctors = await firstValueFrom(this.api.get<Doctor[]>('/doctors'));
       this.doctors.set(doctors);
       const requestedId = this.route.snapshot.queryParamMap.get('doctorId');
-      if (this.auth.account()?.role === 'PATIENT' && requestedId && /^\d+$/.test(requestedId)) {
+      const requestedReferralId = this.route.snapshot.queryParamMap.get('referralId');
+      if (this.auth.account()?.role === 'PATIENT' && requestedReferralId !== null) {
+        const referralId = Number(requestedReferralId);
+        if (!/^[1-9]\d*$/.test(requestedReferralId) || !Number.isSafeInteger(referralId)) {
+          this.error.set('This referral booking link is invalid. Open the referral and try again.');
+          return;
+        }
+        this.referralId = referralId;
+        if (!requestedId || !/^[1-9]\d*$/.test(requestedId)) {
+          this.error.set('The referred specialist is missing from this booking link.');
+          return;
+        }
+      }
+      if (this.auth.account()?.role === 'PATIENT' && requestedId && /^[1-9]\d*$/.test(requestedId)) {
         const doctorId = Number(requestedId);
-        if (doctors.some(doctor => doctor.id === doctorId)) this.select(doctorId);
+        if (doctors.some(doctor => doctor.id === doctorId)) {
+          this.select(doctorId);
+        } else if (this.referralId !== null) {
+          this.error.set('The referred specialist is unavailable. Refresh the directory and try again.');
+        }
       }
     }
     catch (error: unknown) { this.error.set(errorMessage(error)); }
     finally { this.loading.set(false); }
   }
   protected select(id: number | null): void {
+    if (this.referralId !== null && this.doctorId !== null && this.doctorId !== id) return;
     this.doctorId = id;
     void this.loadSlots();
   }
@@ -160,8 +182,15 @@ export class DoctorsPage implements OnInit {
     }
     this.busy.set(true);
     try {
-      await firstValueFrom(this.api.post<Appointment>('/appointments', { doctorId: this.doctorId, startsAt: this.startsAt }));
-      this.success.set('Appointment booked. You can manage it under Appointments.');
+      const request: { doctorId: number; startsAt: string; referralId?: number } = {
+        doctorId: this.doctorId,
+        startsAt: this.startsAt,
+      };
+      if (this.referralId !== null) request.referralId = this.referralId;
+      await firstValueFrom(this.api.post<Appointment>('/appointments', request));
+      this.success.set(this.referralId === null
+        ? 'Appointment booked. You can manage it under Appointments.'
+        : 'Specialist visit booked and referral scheduled.');
       await this.loadSlots();
     } catch (error: unknown) {
       this.error.set(errorMessage(error));

@@ -28,7 +28,7 @@ public class AppointmentController {
         this.activity = activity;
     }
 
-    public record BookRequest(@NotNull Long doctorId, @NotNull Instant startsAt) { }
+    public record BookRequest(@NotNull Long doctorId, @NotNull Instant startsAt, Long referralId) { }
     public record RescheduleRequest(@NotNull Instant startsAt) { }
     public record StatusRequest(@NotNull Appointment.Status status) { }
 
@@ -36,7 +36,8 @@ public class AppointmentController {
     @PreAuthorize("hasRole('PATIENT')")
     @ResponseStatus(HttpStatus.CREATED)
     public AppointmentResponse book(@Valid @RequestBody BookRequest request, Authentication auth) {
-        return appointments.book((Long) auth.getPrincipal(), request.doctorId(), request.startsAt());
+        return appointments.book((Long) auth.getPrincipal(), request.doctorId(), request.startsAt(),
+                request.referralId());
     }
 
     @GetMapping
