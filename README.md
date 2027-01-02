@@ -16,6 +16,8 @@ incorrect.
 - Authenticated account details and a patient-owned profile.
 - Patient-managed synthetic allergy and condition history, visible only to the
   assigned doctor before an upcoming appointment.
+- Appointment-linked patient pre-visit intake with editable visit reasons,
+  patient-provided updates, assigned-doctor review and audited access.
 - Admin-created doctor accounts and a doctor directory.
 - Patient booking, rescheduling and cancellation, confirmed-visit rescheduling
   requests, rescheduling history, doctor confirmation, completion and no-show
@@ -352,6 +354,15 @@ API endpoints (base URL `http://localhost:8080/api`):
   ongoing conditions; past or terminal appointments are not eligible.
   Successful access is audited without recording those values. Use synthetic
   data only.
+- `GET /appointments/{id}/pre-visit-intake`: the appointment's patient and
+  assigned doctor only; returns `204` until the patient submits an intake.
+- `PUT /appointments/{id}/pre-visit-intake`: owning patient only, before a
+  scheduled or confirmed appointment starts; accepts a required `visitReason`
+  (up to 1,000 characters), optional `recentUpdates` (up to 3,000 characters),
+  and optional `accessibilityNeeds` (up to 1,000 characters). The assigned
+  doctor receives an in-app notification. Reads and changes are audited without
+  recording intake text in audit events. Intake is patient-authored and is not
+  automatically triaged or used to provide diagnoses.
 - `GET /appointments/{id}/visit-summary`: the appointment's patient and assigned
   doctor only, after completion. Returns `204` until a summary is published.
 - `PUT /appointments/{id}/visit-summary`: assigned doctor only, after completion;

@@ -7,7 +7,7 @@ import { firstValueFrom, forkJoin, of } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { dateInTimezone, formatLocalSlot, localDate, localSlots, localTimeZone } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
-import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorReview, FollowUpTask, FollowUpTaskStatus, LabOrder, Note, PatientMedicalHistory, Prescription, RescheduleHistory, RescheduleRequest, VisitSummary } from '../core/models';
+import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorReview, FollowUpTask, FollowUpTaskStatus, LabOrder, Note, PatientMedicalHistory, PreVisitIntake, Prescription, RescheduleHistory, RescheduleRequest, VisitSummary } from '../core/models';
 
 @Component({
   imports: [CommonModule, FormsModule],
@@ -145,6 +145,29 @@ import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorRevi
       </div>
       @if (detailsLoading()) { <div class="loading">Loading visit details…</div> }
       @if (detailsReady()) {
+        <div class="detail-section"><h3>Pre-visit intake</h3>
+          <p class="form-help">Patient-authored information for this visit. It is not automatically triaged or used to provide diagnoses. Use synthetic data only.</p>
+          @if (preVisitIntake(); as intake) {
+            @if (!canEditPreVisitIntake(appointment)) {
+              <div class="detail-item"><strong>Reason for visit</strong><p class="preserve-lines">{{ intake.visitReason }}</p></div>
+              @if (intake.recentUpdates) { <div class="detail-item"><strong>Recent updates</strong><p class="preserve-lines">{{ intake.recentUpdates }}</p></div> }
+              @if (intake.accessibilityNeeds) { <div class="detail-item"><strong>Accessibility needs</strong><p class="preserve-lines">{{ intake.accessibilityNeeds }}</p></div> }
+              <small class="muted">Last updated {{ intake.updatedAt | date:'medium' }}</small>
+            }
+          } @else if (auth.account()?.role === 'DOCTOR') {
+            <p class="muted">The patient has not submitted a pre-visit intake.</p>
+          }
+          @if (canEditPreVisitIntake(appointment)) {
+            <form #preVisitIntakeForm="ngForm" (ngSubmit)="savePreVisitIntake(appointment)" class="form-stack">
+              <label>Reason for visit<textarea name="visitReason" required maxlength="1000" rows="3" [(ngModel)]="preVisitIntakeDraft.visitReason" placeholder="What would you like to discuss?"></textarea></label>
+              <label>Recent updates (optional)<textarea name="recentUpdates" maxlength="3000" rows="3" [(ngModel)]="preVisitIntakeDraft.recentUpdates" placeholder="Patient-provided updates relevant to this appointment"></textarea></label>
+              <label>Accessibility needs (optional)<textarea name="accessibilityNeeds" maxlength="1000" rows="2" [(ngModel)]="preVisitIntakeDraft.accessibilityNeeds"></textarea></label>
+              <button class="button secondary" type="submit" [disabled]="preVisitIntakeForm.invalid || busy()">{{ preVisitIntake() ? 'Update intake' : 'Submit intake' }}</button>
+            </form>
+          } @else if (auth.account()?.role === 'PATIENT' && !preVisitIntake()) {
+            <p class="muted">Intake can be submitted before a scheduled or confirmed appointment.</p>
+          }
+        </div>
         @if (canViewMedicalHistory(appointment)) {
           <div class="detail-section"><h3>Patient medical history</h3>
             <p class="form-help">Patient-provided demo information; it may be incomplete. Use synthetic data only.</p>
@@ -270,6 +293,7 @@ export class AppointmentsPage implements OnInit, OnDestroy {
   protected readonly slotsLoading = signal(false);
   protected readonly slotsLoaded = signal(false);
   protected readonly notes = signal<Note[]>([]);
+  protected readonly preVisitIntake = signal<PreVisitIntake | null>(null);
   protected readonly prescriptions = signal<Prescription[]>([]);
   protected readonly labOrders = signal<LabOrder[]>([]);
   protected readonly followUpTasks = signal<FollowUpTask[]>([]);
@@ -320,6 +344,7 @@ export class AppointmentsPage implements OnInit, OnDestroy {
   protected followUpDate = '';
   protected reviewRating = 5;
   protected reviewComment = '';
+  protected preVisitIntakeDraft = { visitReason: '', recentUpdates: '', accessibilityNeeds: '' };
 
   ngOnInit(): void {
     this.checkInTimer = setInterval(() => this.clock.set(Date.now()), 30_000);
@@ -465,6 +490,8 @@ export class AppointmentsPage implements OnInit, OnDestroy {
     this.visitSummaryText = '';
     this.followUpInstructions = '';
     this.followUpDate = '';
+    this.preVisitIntake.set(null);
+    this.preVisitIntakeDraft = { visitReason: '', recentUpdates: '', accessibilityNeeds: '' };
     this.reviewRating = 5;
     this.reviewComment = '';
   }
@@ -519,6 +546,8 @@ export class AppointmentsPage implements OnInit, OnDestroy {
     this.visitSummaryText = '';
     this.followUpInstructions = '';
     this.followUpDate = '';
+    this.preVisitIntake.set(null);
+    this.preVisitIntakeDraft = { visitReason: '', recentUpdates: '', accessibilityNeeds: '' };
     void this.loadHistory(appointment.id);
     void this.loadActivity(appointment.id);
     void this.loadRequests(appointment.id);
@@ -532,6 +561,7 @@ export class AppointmentsPage implements OnInit, OnDestroy {
         prescriptions: this.api.get<Prescription[]>(`/appointments/${appointment.id}/prescriptions`),
         labOrders: this.api.get<LabOrder[]>(`/appointments/${appointment.id}/lab-orders`),
         followUpTasks: this.api.get<FollowUpTask[]>(`/appointments/${appointment.id}/follow-up-tasks`),
+        preVisitIntake: this.api.get<PreVisitIntake | null>(`/appointments/${appointment.id}/pre-visit-intake`),
         visitSummary: appointment.status === 'COMPLETED'
           ? this.api.get<VisitSummary | null>(`/appointments/${appointment.id}/visit-summary`) : of(null),
       }));
@@ -540,6 +570,12 @@ export class AppointmentsPage implements OnInit, OnDestroy {
         this.prescriptions.set(data.prescriptions);
         this.labOrders.set(data.labOrders);
         this.followUpTasks.set(data.followUpTasks);
+        this.preVisitIntake.set(data.preVisitIntake);
+        this.preVisitIntakeDraft = {
+          visitReason: data.preVisitIntake?.visitReason ?? '',
+          recentUpdates: data.preVisitIntake?.recentUpdates ?? '',
+          accessibilityNeeds: data.preVisitIntake?.accessibilityNeeds ?? '',
+        };
         this.labResultDrafts = Object.fromEntries(
           data.labOrders.map(order => [order.id, order.result ?? '']),
         );
@@ -559,6 +595,29 @@ export class AppointmentsPage implements OnInit, OnDestroy {
     return this.auth.account()?.role === 'DOCTOR'
       && (appointment.status === 'SCHEDULED' || appointment.status === 'CONFIRMED')
       && new Date(appointment.startsAt).getTime() > Date.now();
+  }
+  protected canEditPreVisitIntake(appointment: Appointment): boolean {
+    return this.auth.account()?.role === 'PATIENT'
+      && (appointment.status === 'SCHEDULED' || appointment.status === 'CONFIRMED')
+      && new Date(appointment.startsAt).getTime() > this.clock();
+  }
+  protected async savePreVisitIntake(appointment: Appointment): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    this.success.set('');
+    try {
+      const intake = await firstValueFrom(this.api.put<PreVisitIntake>(
+        `/appointments/${appointment.id}/pre-visit-intake`, this.preVisitIntakeDraft,
+      ));
+      this.preVisitIntake.set(intake);
+      this.preVisitIntakeDraft = {
+        visitReason: intake.visitReason,
+        recentUpdates: intake.recentUpdates ?? '',
+        accessibilityNeeds: intake.accessibilityNeeds ?? '',
+      };
+      this.success.set('Pre-visit intake saved.');
+    } catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
   }
   protected async loadMedicalHistory(appointmentId: number): Promise<void> {
     const request = ++this.medicalHistoryRequest;

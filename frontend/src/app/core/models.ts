@@ -158,6 +158,14 @@ export interface VisitSummary {
   createdAt: string;
   updatedAt: string;
 }
+export interface PreVisitIntake {
+  appointmentId: number;
+  visitReason: string;
+  recentUpdates: string | null;
+  accessibilityNeeds: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
 export interface Prescription { id: number; medication: string; dosage: string; instructions: string }
 export type RefillRequestStatus = 'PENDING' | 'APPROVED' | 'DECLINED';
 export interface RefillRequest {
