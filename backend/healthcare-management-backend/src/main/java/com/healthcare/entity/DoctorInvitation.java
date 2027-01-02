@@ -11,6 +11,8 @@ import jakarta.persistence.MapsId;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "doctor_invitations")
@@ -39,6 +41,7 @@ public class DoctorInvitation {
     private Instant revokedAt;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "delivery_status", nullable = false, length = 16)
     private DeliveryStatus deliveryStatus;
 
