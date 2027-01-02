@@ -1,6 +1,7 @@
 import { Component, inject, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { ActivatedRoute } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { formatLocalSlot, localDate, localSlots, localTimeZone } from '../core/appointment-slots';
@@ -60,6 +61,7 @@ import { Appointment, Doctor, PublicDoctorReview } from '../core/models';
 export class DoctorsPage implements OnInit {
   protected readonly auth = inject(AuthService);
   private readonly api = inject(ApiService);
+  private readonly route = inject(ActivatedRoute);
   protected readonly doctors = signal<Doctor[]>([]);
   protected readonly loading = signal(true);
   protected readonly busy = signal(false);
@@ -84,7 +86,15 @@ export class DoctorsPage implements OnInit {
   protected async load(): Promise<void> {
     this.loading.set(true);
     this.error.set('');
-    try { this.doctors.set(await firstValueFrom(this.api.get<Doctor[]>('/doctors'))); }
+    try {
+      const doctors = await firstValueFrom(this.api.get<Doctor[]>('/doctors'));
+      this.doctors.set(doctors);
+      const requestedId = this.route.snapshot.queryParamMap.get('doctorId');
+      if (this.auth.account()?.role === 'PATIENT' && requestedId && /^\d+$/.test(requestedId)) {
+        const doctorId = Number(requestedId);
+        if (doctors.some(doctor => doctor.id === doctorId)) this.select(doctorId);
+      }
+    }
     catch (error: unknown) { this.error.set(errorMessage(error)); }
     finally { this.loading.set(false); }
   }

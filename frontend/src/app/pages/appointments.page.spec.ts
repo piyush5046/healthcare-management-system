@@ -644,6 +644,71 @@ describe('appointment rescheduling', () => {
     expect(root.textContent).toContain('Synthetic result');
   });
 
+  it('lets the assigned doctor refer a patient to another specialist', async () => {
+    auth.account.mockReturnValue({ id: 3, role: 'DOCTOR' });
+    const confirmed = { ...original, id: 36, status: 'CONFIRMED' };
+    const referral = {
+      id: 9,
+      sourceAppointmentId: 36,
+      patientId: 2,
+      referringDoctorId: 3,
+      referringDoctorName: 'Demo Doctor',
+      receivingDoctorId: 4,
+      receivingDoctorName: 'Demo Specialist',
+      receivingSpecialization: 'Cardiology',
+      reason: 'Synthetic referral reason',
+      status: 'REQUESTED',
+      createdAt: '2090-01-02T10:00:00Z',
+      updatedAt: '2090-01-02T10:00:00Z',
+    };
+    let referrals: typeof referral[] = [];
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([confirmed]);
+      if (path === '/doctors') return of([
+        { id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' },
+        { id: 4, name: 'Demo Specialist', specialization: 'Cardiology', timezone: 'UTC' },
+      ]);
+      if (path === '/appointments/36/referrals') return of(referrals);
+      return of([]);
+    });
+    api.post.mockImplementation((path: string) => {
+      if (path === '/appointments/36/referrals') {
+        referrals = [referral];
+        return of(referral);
+      }
+      return of(null);
+    });
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'View details')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const recipient = root.querySelector<HTMLSelectElement>('select[name="receivingDoctorId"]')!;
+    recipient.value = Array.from(recipient.options)
+      .find(option => option.textContent?.includes('Demo Specialist'))!.value;
+    recipient.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    const reason = root.querySelector<HTMLTextAreaElement>('textarea[name="referralReason"]')!;
+    reason.value = 'Synthetic referral reason';
+    reason.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    Array.from(root.querySelectorAll('form')).find(form => form.textContent?.includes('Create referral'))!
+      .dispatchEvent(new Event('submit'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.post).toHaveBeenCalledWith('/appointments/36/referrals', {
+      receivingDoctorId: 4,
+      reason: 'Synthetic referral reason',
+    });
+    expect(root.textContent).toContain('Demo Specialist');
+    expect(root.textContent).toContain('Specialist referral created');
+  });
+
   it('lets a patient mark a published result reviewed and request doctor follow-up', async () => {
     const appointment = { ...original, status: 'CONFIRMED' };
     const order: LabOrder = {

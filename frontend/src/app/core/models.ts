@@ -62,6 +62,21 @@ export interface Appointment {
   status: AppointmentStatus;
   checkedInAt?: string | null;
 }
+export type ReferralStatus = 'REQUESTED' | 'ACCEPTED' | 'DECLINED' | 'SCHEDULED' | 'COMPLETED';
+export interface Referral {
+  id: number;
+  sourceAppointmentId: number;
+  patientId: number;
+  referringDoctorId: number;
+  referringDoctorName: string;
+  receivingDoctorId: number;
+  receivingDoctorName: string;
+  receivingSpecialization: string;
+  reason: string;
+  status: ReferralStatus;
+  createdAt: string;
+  updatedAt: string;
+}
 export interface AppointmentWaitlistEntry {
   id: number;
   doctorId: number;
