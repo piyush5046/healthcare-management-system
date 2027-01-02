@@ -32,7 +32,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/auth/register", "/auth/login",
                                 "/auth/password-reset-requests", "/auth/password-resets",
                                 "/auth/email-verification-requests", "/auth/email-verifications",
-                                "/auth/refresh", "/auth/logout", "/external/fhir-shares/**").permitAll()
+                                "/auth/refresh", "/auth/logout").permitAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(new JwtAuthenticationFilter(tokens, users, refreshTokens),
                         UsernamePasswordAuthenticationFilter.class)

@@ -73,6 +73,8 @@ export class AuthPage {
   protected readonly emailVerified = this.route.snapshot.queryParamMap.has('emailVerified');
   protected passwordResetToken = this.route.snapshot.queryParamMap.get('passwordResetToken') ?? '';
   protected emailVerificationToken = this.route.snapshot.queryParamMap.get('emailVerificationToken') ?? '';
+  protected readonly fhirShareToken = typeof window.history.state?.fhirShareToken === 'string'
+    ? window.history.state.fhirShareToken : '';
   protected readonly error = signal('');
   protected readonly success = signal('');
   protected readonly busy = signal(false);
@@ -84,10 +86,16 @@ export class AuthPage {
   protected confirmPassword = '';
 
   constructor() {
+    if (this.fhirShareToken) {
+      window.history.replaceState({ ...window.history.state, fhirShareToken: null }, '', window.location.href);
+    }
     if (this.emailVerificationToken) {
       void this.verifyEmail();
     } else if (this.auth.account() && !this.passwordResetToken) {
-      void this.router.navigateByUrl('/');
+      void this.router.navigate(
+        this.fhirShareToken ? ['/shared/fhir'] : ['/'],
+        this.fhirShareToken ? { state: { fhirShareToken: this.fhirShareToken } } : undefined,
+      );
     }
   }
 
@@ -207,7 +215,10 @@ export class AuthPage {
       } else {
         await this.auth.login(credentials);
         this.password = '';
-        await this.router.navigateByUrl('/');
+        await this.router.navigate(
+          this.fhirShareToken ? ['/shared/fhir'] : ['/'],
+          this.fhirShareToken ? { state: { fhirShareToken: this.fhirShareToken } } : undefined,
+        );
       }
     } catch (error: unknown) {
       this.error.set(errorMessage(error));

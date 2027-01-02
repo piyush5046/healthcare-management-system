@@ -22,7 +22,7 @@ public class Notification {
                        MEDICATION_DOSE_REPORTED, MEDICATION_DOSE_REVIEWED,
                        MED_RECONCILIATION_REPORTED, MED_RECONCILIATION_REVIEWED,
                        ALLERGY_REPORT_SUBMITTED, ALLERGY_REPORT_REVIEWED,
-                       REFERRAL_OUTCOME_AVAILABLE }
+                       REFERRAL_OUTCOME_AVAILABLE, FHIR_SHARE_ACCESSED }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

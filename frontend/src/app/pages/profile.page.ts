@@ -139,8 +139,8 @@ import {
     </section>
     <section class="card narrow-card medical-history-card">
       <div class="eyebrow">FHIR R4 SHARING</div><h2>Share selected timeline records</h2>
-      <p class="notice warning">The recipient must verify the email address you enter before opening these selected synthetic records.
-        Email verification confirms control of that mailbox, not clinician identity. Revocation cannot retract data already downloaded.
+      <p class="notice warning">The recipient must sign in to an active doctor account with a verified email matching the address you enter.
+        This account check does not verify professional licensure. Revocation cannot retract data already downloaded.
         Do not use real patient data.</p>
       @if (fhirShareError()) { <div class="notice error" role="alert">{{ fhirShareError() }}</div> }
       @if (fhirShareSuccess()) { <div class="notice success" role="status">{{ fhirShareSuccess() }}</div> }
@@ -166,6 +166,7 @@ import {
           <input name="fhirRecipientEmail" type="email" required maxlength="254"
                  [(ngModel)]="fhirRecipientEmail" placeholder="clinician@example.com">
         </label>
+        <small class="form-help">The address must match an email-verified doctor account in this demo.</small>
         <small class="form-help">Select only the categories you intend to share. Hold Ctrl (Windows/Linux) or Command (Mac) to choose more than one.</small>
         <label>From date <span class="optional">Optional</span>
           <input name="fhirFromDate" type="date" [(ngModel)]="fhirFromDate">

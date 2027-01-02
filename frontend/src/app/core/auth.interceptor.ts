@@ -27,7 +27,11 @@ export const authInterceptor: HttpInterceptorFn = (request, next) => {
     }));
     const redirectToLogin = (failure: unknown) => {
       auth.clearLocalSession();
-      void router.navigate(['/login'], { queryParams: { expired: '1' } });
+      const shareToken = window.history.state?.fhirShareToken;
+      void router.navigate(['/login'], {
+        queryParams: { expired: '1' },
+        ...(typeof shareToken === 'string' ? { state: { fhirShareToken: shareToken } } : {}),
+      });
       return throwError(() => failure);
     };
     const currentToken = auth.token();

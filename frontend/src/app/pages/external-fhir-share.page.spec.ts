@@ -1,11 +1,12 @@
+import { HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { ApiService } from '../core/api.service';
 import { FhirBundle } from '../core/models';
 import { ExternalFhirSharePage } from './external-fhir-share.page';
 
 describe('external FHIR share page', () => {
-  const api = { postWithoutAuth: vi.fn() };
+  const api = { post: vi.fn() };
   const shareToken = 'a'.repeat(43);
   const bundle: FhirBundle = {
     resourceType: 'Bundle',
@@ -17,13 +18,7 @@ describe('external FHIR share page', () => {
 
   beforeEach(() => {
     window.history.replaceState(null, '', `/shared/fhir#token=${shareToken}`);
-    api.postWithoutAuth.mockReset().mockImplementation((path: string) => {
-      if (path.endsWith('/challenge')) {
-        return of({ sent: true, codeExpiresAt: '2027-01-02T10:10:00Z', resendAvailableAt: '2027-01-02T10:01:00Z' });
-      }
-      if (path.endsWith('/verify')) return of({ sessionToken: 'b'.repeat(43) });
-      return of(bundle);
-    });
+    api.post.mockReset().mockReturnValue(of(bundle));
     TestBed.configureTestingModule({
       imports: [ExternalFhirSharePage],
       providers: [{ provide: ApiService, useValue: api }],
@@ -35,38 +30,41 @@ describe('external FHIR share page', () => {
     vi.restoreAllMocks();
   });
 
-  it('requires an email code before opening the bundle and removes the link secret from history', async () => {
+  it('sends the link secret with the authenticated request and removes it from browser history', async () => {
     const fixture = TestBed.createComponent(ExternalFhirSharePage);
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
 
-    expect(api.postWithoutAuth).toHaveBeenCalledTimes(1);
-    expect(api.postWithoutAuth.mock.calls[0][0]).toBe('/external/fhir-shares/challenge');
-    expect(api.postWithoutAuth.mock.calls[0][2].get('X-FHIR-Share-Token')).toBe(shareToken);
+    expect(api.post).toHaveBeenCalledOnce();
+    const [path, body, headers] = api.post.mock.calls[0];
+    expect(path).toBe('/external/fhir-shares/access');
+    expect(body).toEqual({});
+    expect(headers.get('X-FHIR-Share-Token')).toBe(shareToken);
+    expect(headers).toBeInstanceOf(HttpHeaders);
     expect(window.location.href).not.toContain(shareToken);
-
-    const root: HTMLElement = fixture.nativeElement;
-    const input = root.querySelector<HTMLInputElement>('input[name="verificationCode"]')!;
-    input.value = '123456';
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-    fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    const verifyButton = root.querySelector<HTMLButtonElement>('button[type="submit"]')!;
-    expect(verifyButton.disabled).toBe(false);
-    root.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', {
-      bubbles: true, cancelable: true,
-    }));
-    await fixture.whenStable();
-    fixture.detectChanges();
-
-    expect(api.postWithoutAuth.mock.calls[1][0]).toBe('/external/fhir-shares/verify');
-    expect(api.postWithoutAuth.mock.calls[1][1]).toEqual({ code: '123456' });
-    expect(api.postWithoutAuth.mock.calls[1][2].get('X-FHIR-Share-Token')).toBe(shareToken);
-    expect(api.postWithoutAuth.mock.calls[2][0]).toBe('/external/fhir-shares/access');
-    expect(api.postWithoutAuth.mock.calls[2][2].get('X-FHIR-Share-Session')).toBe('b'.repeat(43));
+    expect(window.history.state.fhirShareToken).toBeNull();
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('Download FHIR R4 JSON');
+  });
+
+  it('uses the share token carried through the login redirect', async () => {
+    window.history.replaceState({ fhirShareToken: shareToken }, '', '/shared/fhir');
+
+    const fixture = TestBed.createComponent(ExternalFhirSharePage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(api.post.mock.calls[0][2].get('X-FHIR-Share-Token')).toBe(shareToken);
+  });
+
+  it('explains that the selected doctor account is required when the account does not match', async () => {
+    api.post.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 403, statusText: 'Forbidden' })));
+    const fixture = TestBed.createComponent(ExternalFhirSharePage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect((fixture.nativeElement as HTMLElement).textContent)
+      .toContain('restricted to the email-verified doctor account selected by the patient');
   });
 });

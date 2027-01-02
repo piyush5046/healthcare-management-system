@@ -1,0 +1,38 @@
+DROP TABLE patient_fhir_share_access_sessions;
+
+ALTER TABLE patient_fhir_shares
+    DROP COLUMN verification_code_hash,
+    DROP COLUMN verification_code_expires_at,
+    DROP COLUMN verification_code_sent_at,
+    DROP COLUMN verification_send_count,
+    DROP COLUMN verification_attempt_count;
+
+SET @notification_type_constraint_exists = (
+    SELECT COUNT(*) FROM information_schema.table_constraints
+    WHERE table_schema = DATABASE() AND table_name = 'notifications'
+      AND constraint_name = 'chk_notification_type' AND constraint_type = 'CHECK'
+);
+SET @drop_notification_type_constraint = IF(@notification_type_constraint_exists > 0,
+    'ALTER TABLE notifications DROP CHECK chk_notification_type',
+    'DO 0');
+PREPARE drop_notification_type_constraint FROM @drop_notification_type_constraint;
+EXECUTE drop_notification_type_constraint;
+DEALLOCATE PREPARE drop_notification_type_constraint;
+
+ALTER TABLE notifications MODIFY COLUMN type VARCHAR(32) NOT NULL;
+ALTER TABLE notifications ADD CONSTRAINT chk_notification_type CHECK (type IN (
+    'APPOINTMENT_BOOKED', 'APPOINTMENT_STATUS_CHANGED', 'PRESCRIPTION_ADDED', 'NOTE_ADDED',
+    'INVOICE_ISSUED', 'INVOICE_MARKED_PAID', 'APPOINTMENT_TIME_OFF_CONFLICT', 'APPOINTMENT_RESCHEDULED',
+    'RESCHEDULE_REQUESTED', 'RESCHEDULE_REQUEST_ACCEPTED', 'RESCHEDULE_REQUEST_DECLINED',
+    'RESCHEDULE_REQUEST_WITHDRAWN', 'APPOINTMENT_REMINDER_24_HOURS', 'APPOINTMENT_REMINDER_1_HOUR',
+    'WAITLIST_SLOT_AVAILABLE', 'VISIT_SUMMARY_AVAILABLE', 'VISIT_FOLLOW_UP_REMINDER',
+    'LAB_RESULT_AVAILABLE', 'FOLLOW_UP_TASK_ASSIGNED', 'FOLLOW_UP_TASK_DUE',
+    'FOLLOW_UP_TASK_COMPLETED', 'FOLLOW_UP_TASK_HELP_REQUESTED', 'FOLLOW_UP_TASK_REOPENED',
+    'PRESCRIPTION_REFILL_REQUESTED', 'PRESCRIPTION_REFILL_APPROVED', 'PRESCRIPTION_REFILL_DECLINED',
+    'PRE_VISIT_INTAKE_AVAILABLE', 'LAB_RESULT_FOLLOW_UP_REQUESTED', 'LAB_RESULT_FOLLOW_UP_RESPONDED',
+    'REFERRAL_CREATED', 'REFERRAL_STATUS_CHANGED', 'PREVENTIVE_CARE_ADDED',
+    'PREVENTIVE_CARE_STATUS_CHANGED', 'MEDICATION_DOSE_REPORTED', 'MEDICATION_DOSE_REVIEWED',
+    'MED_RECONCILIATION_REPORTED', 'MED_RECONCILIATION_REVIEWED',
+    'ALLERGY_REPORT_SUBMITTED', 'ALLERGY_REPORT_REVIEWED', 'REFERRAL_OUTCOME_AVAILABLE',
+    'FHIR_SHARE_ACCESSED'
+));
