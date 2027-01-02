@@ -13,6 +13,8 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "prescription_refill_requests", indexes = {
@@ -29,6 +31,7 @@ public class PrescriptionRefillRequest {
     @JoinColumn(name = "prescription_id", nullable = false, updatable = false)
     private Prescription prescription;
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(nullable = false, length = 20)
     private Status status;
     @Column(name = "patient_note", length = 500)
