@@ -6,7 +6,8 @@ import { firstValueFrom } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { AuthService } from '../core/auth.service';
 import {
-  AllergyReconciliationReport, Doctor, PatientMedicalHistory, PatientMedicalHistoryAccessGrant, PatientProfile,
+  AllergyReconciliationReport, Doctor, PatientFhirShare, PatientMedicalHistory,
+  PatientMedicalHistoryAccessGrant, PatientProfile, TimelineCategory,
 } from '../core/models';
 
 @Component({
@@ -136,6 +137,72 @@ import {
         }
       }
     </section>
+    <section class="card narrow-card medical-history-card">
+      <div class="eyebrow">FHIR R4 SHARING</div><h2>Share selected timeline records</h2>
+      <p class="notice warning">Anyone holding the secure link can read the selected synthetic records until it expires or you revoke it. Revocation cannot retract data already downloaded. Share it only with a trusted clinician; do not use real patient data.</p>
+      @if (fhirShareError()) { <div class="notice error" role="alert">{{ fhirShareError() }}</div> }
+      @if (fhirShareSuccess()) { <div class="notice success" role="status">{{ fhirShareSuccess() }}</div> }
+      @if (createdShareUrl()) {
+        <div class="detail-section">
+          <strong>Copy this link now</strong>
+          <p>The secret is shown only once and is not stored in your account.</p>
+          <label>Time-limited share link
+            <input name="createdFhirShareUrl" readonly [value]="createdShareUrl()">
+          </label>
+          <button class="button subtle" type="button" (click)="dismissCreatedShareLink()">Hide link</button>
+        </div>
+      }
+      <form #fhirShareForm="ngForm" class="form-stack fhir-share-form" (ngSubmit)="createFhirShare()">
+        <label>Record categories
+          <select name="fhirCategories" multiple size="7" required [(ngModel)]="selectedFhirCategories">
+            @for (category of fhirShareCategories; track category.value) {
+              <option [ngValue]="category.value">{{ category.label }}</option>
+            }
+          </select>
+        </label>
+        <small class="form-help">Select only the categories you intend to share. Hold Ctrl (Windows/Linux) or Command (Mac) to choose more than one.</small>
+        <label>From date <span class="optional">Optional</span>
+          <input name="fhirFromDate" type="date" [(ngModel)]="fhirFromDate">
+        </label>
+        <label>Through date <span class="optional">Optional</span>
+          <input name="fhirThroughDate" type="date" [(ngModel)]="fhirThroughDate">
+        </label>
+        @if (invalidFhirShareDateRange()) {
+          <p class="notice error" role="alert">The start date must be on or before the end date.</p>
+        }
+        <label>Link expires after
+          <select name="fhirDurationDays" required [(ngModel)]="fhirDurationDays">
+            <option [ngValue]="1">1 day</option>
+            <option [ngValue]="7">7 days</option>
+            <option [ngValue]="30">30 days</option>
+          </select>
+        </label>
+        <button class="button primary" type="submit"
+                [disabled]="fhirShareForm.invalid || selectedFhirCategories.length === 0 || invalidFhirShareDateRange() || fhirShareBusy()">
+          {{ fhirShareBusy() ? 'Creating…' : 'Create secure FHIR link' }}
+        </button>
+      </form>
+      @if (fhirSharesLoading()) { <div class="loading">Loading FHIR share history…</div> }
+      @else if (fhirShares().length === 0) {
+        <div class="empty"><strong>No FHIR shares created</strong><p>Created shares and access timestamps will appear here.</p></div>
+      }
+      @for (share of fhirShares(); track share.id) {
+        <div class="detail-section">
+          <strong>FHIR R4 share · {{ share.status.toLowerCase() }}</strong>
+          <small>Created {{ share.createdAt | date:'medium' }} · Expires {{ share.expiresAt | date:'medium' }}</small>
+          <small>Categories: {{ formatCategories(share.categories) }}</small>
+          <small>Date range: {{ share.fromDate || 'Any date' }} – {{ share.throughDate || 'Any date' }}</small>
+          <small>{{ share.accessCount }} successful access{{ share.accessCount === 1 ? '' : 'es' }}</small>
+          @for (accessedAt of share.recentAccesses; track $index) {
+            <small>Opened {{ accessedAt | date:'medium' }}</small>
+          }
+          @if (share.status === 'ACTIVE') {
+            <button class="button subtle" type="button" (click)="revokeFhirShare(share)"
+                    [disabled]="fhirShareBusy()">Revoke link</button>
+          }
+        </div>
+      }
+    </section>
   `,
 })
 export class ProfilePage implements OnInit {
@@ -159,6 +226,22 @@ export class ProfilePage implements OnInit {
   protected readonly allergyReportBusy = signal(false);
   protected readonly allergyReportError = signal('');
   protected readonly allergyReportSuccess = signal('');
+  protected readonly fhirSharesLoading = signal(true);
+  protected readonly fhirShareBusy = signal(false);
+  protected readonly fhirShareError = signal('');
+  protected readonly fhirShareSuccess = signal('');
+  protected readonly fhirShares = signal<PatientFhirShare[]>([]);
+  protected readonly createdShareUrl = signal('');
+  private readonly createdShareId = signal<number | null>(null);
+  protected readonly fhirShareCategories: Array<{ value: TimelineCategory; label: string }> = [
+    { value: 'APPOINTMENT', label: 'Appointments' },
+    { value: 'VISIT_SUMMARY', label: 'Visit summaries' },
+    { value: 'LAB_RESULT', label: 'Lab results' },
+    { value: 'MEDICATION_RECONCILIATION', label: 'Medication reports' },
+    { value: 'REFERRAL', label: 'Referrals' },
+    { value: 'PREVENTIVE_CARE', label: 'Preventive care' },
+    { value: 'FOLLOW_UP_TASK', label: 'Follow-up tasks' },
+  ];
   protected name = '';
   protected phone = '';
   protected allergies = '';
@@ -169,15 +252,29 @@ export class ProfilePage implements OnInit {
   protected allergyReportType: AllergyReconciliationReport['reportType'] = 'MISSING';
   protected allergen = '';
   protected allergyReportDetails = '';
+  protected selectedFhirCategories: TimelineCategory[] = [];
+  protected fhirFromDate = '';
+  protected fhirThroughDate = '';
+  protected fhirDurationDays = 7;
 
   async ngOnInit(): Promise<void> {
     await Promise.all([
       this.loadProfile(), this.loadMedicalHistory(), this.loadSharing(), this.loadAllergyReports(),
+      this.loadFhirShares(),
     ]);
     this.loading.set(false);
   }
   protected activeGrants(): PatientMedicalHistoryAccessGrant[] {
     return this.grants().filter(grant => grant.status === 'ACTIVE');
+  }
+  protected categoryLabel(category: TimelineCategory): string {
+    return this.fhirShareCategories.find(item => item.value === category)?.label ?? category;
+  }
+  protected formatCategories(categories: TimelineCategory[]): string {
+    return categories.map(category => this.categoryLabel(category)).join(', ');
+  }
+  protected invalidFhirShareDateRange(): boolean {
+    return Boolean(this.fhirFromDate && this.fhirThroughDate && this.fhirFromDate > this.fhirThroughDate);
   }
   private async loadAllergyReports(): Promise<void> {
     this.allergyReportsLoading.set(true);
@@ -255,6 +352,19 @@ export class ProfilePage implements OnInit {
       this.sharingLoading.set(false);
     }
   }
+  private async loadFhirShares(): Promise<void> {
+    this.fhirSharesLoading.set(true);
+    this.fhirShareError.set('');
+    try {
+      this.fhirShares.set(await firstValueFrom(
+        this.api.get<PatientFhirShare[]>('/patients/me/fhir-shares'),
+      ));
+    } catch (error: unknown) {
+      this.fhirShareError.set(errorMessage(error));
+    } finally {
+      this.fhirSharesLoading.set(false);
+    }
+  }
   protected async save(): Promise<void> {
     this.busy.set(true);
     this.error.set('');
@@ -316,6 +426,52 @@ export class ProfilePage implements OnInit {
       this.sharingError.set(errorMessage(error));
     } finally {
       this.sharingBusy.set(false);
+    }
+  }
+  protected async createFhirShare(): Promise<void> {
+    if (this.selectedFhirCategories.length === 0 || this.invalidFhirShareDateRange()) return;
+    this.fhirShareBusy.set(true);
+    this.fhirShareError.set('');
+    this.fhirShareSuccess.set('');
+    this.dismissCreatedShareLink();
+    try {
+      const share = await firstValueFrom(this.api.post<PatientFhirShare>('/patients/me/fhir-shares', {
+        categories: this.selectedFhirCategories,
+        fromDate: this.fhirFromDate || null,
+        throughDate: this.fhirThroughDate || null,
+        durationDays: this.fhirDurationDays,
+      }));
+      if (!share.token) throw new Error('The secure share token was not returned.');
+      const { token, ...summary } = share;
+      this.fhirShares.update(items => [{ ...summary, token: null }, ...items]);
+      this.createdShareId.set(share.id);
+      this.createdShareUrl.set(`${window.location.origin}/shared/fhir#token=${encodeURIComponent(token)}`);
+      this.fhirShareSuccess.set('Share created. Copy the secure link now; it will not be shown again.');
+    } catch (error: unknown) {
+      this.fhirShareError.set(errorMessage(error));
+    } finally {
+      this.fhirShareBusy.set(false);
+    }
+  }
+  protected dismissCreatedShareLink(): void {
+    this.createdShareUrl.set('');
+    this.createdShareId.set(null);
+  }
+  protected async revokeFhirShare(share: PatientFhirShare): Promise<void> {
+    this.fhirShareBusy.set(true);
+    this.fhirShareError.set('');
+    this.fhirShareSuccess.set('');
+    try {
+      await firstValueFrom(this.api.delete<void>(`/patients/me/fhir-shares/${share.id}`));
+      this.fhirShares.update(items => items.map(item => item.id === share.id
+        ? { ...item, status: 'REVOKED', revokedAt: new Date().toISOString() }
+        : item));
+      if (this.createdShareId() === share.id) this.dismissCreatedShareLink();
+      this.fhirShareSuccess.set('The FHIR share link was revoked.');
+    } catch (error: unknown) {
+      this.fhirShareError.set(errorMessage(error));
+    } finally {
+      this.fhirShareBusy.set(false);
     }
   }
 }

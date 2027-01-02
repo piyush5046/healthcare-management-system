@@ -27,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.security.core.Authentication;
@@ -98,6 +99,19 @@ public class PatientTimelineService {
         audit.record(patientId, "PATIENT_HEALTH_TIMELINE_EXPORTED_FHIR",
                 "PATIENT_HEALTH_TIMELINE", patientId);
         return fhirBundleFor(patientId);
+    }
+
+    public FhirBundle exportFhirBundleForShare(Long patientId, Set<Category> categories,
+                                               LocalDate fromDate, LocalDate throughDate) {
+        List<TimelineEntry> filteredEntries = timelineFor(patientId).stream()
+                .filter(entry -> categories.contains(entry.category()))
+                .filter(entry -> {
+                    LocalDate occurredOn = entry.occurredAt().atZone(ZoneOffset.UTC).toLocalDate();
+                    return (fromDate == null || !occurredOn.isBefore(fromDate))
+                            && (throughDate == null || !occurredOn.isAfter(throughDate));
+                })
+                .toList();
+        return fhirBundleFor(patientId, filteredEntries);
     }
 
     @Transactional
@@ -172,7 +186,10 @@ public class PatientTimelineService {
     }
 
     private FhirBundle fhirBundleFor(Long patientId) {
-        List<TimelineEntry> timeline = timelineFor(patientId);
+        return fhirBundleFor(patientId, timelineFor(patientId));
+    }
+
+    private FhirBundle fhirBundleFor(Long patientId, List<TimelineEntry> timeline) {
         List<FhirBundleEntry> bundleEntries = new ArrayList<>();
         String patientResourceId = "patient-" + patientId;
         String patientReference = fullUrl("Patient", patientResourceId);

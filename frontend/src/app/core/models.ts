@@ -248,6 +248,19 @@ export interface FhirBundle {
   timestamp: string;
   entry: Array<{ fullUrl: string; resource: Record<string, unknown> }>;
 }
+export interface PatientFhirShare {
+  id: number;
+  token: string | null;
+  categories: TimelineCategory[];
+  fromDate: string | null;
+  throughDate: string | null;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  status: 'ACTIVE' | 'EXPIRED' | 'REVOKED';
+  accessCount: number;
+  recentAccesses: string[];
+}
 export interface PatientCareOverview {
   upcomingAppointments: UpcomingCareAppointment[];
   recentResults: RecentLabResult[];
