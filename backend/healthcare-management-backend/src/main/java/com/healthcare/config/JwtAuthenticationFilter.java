@@ -34,7 +34,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 || request.getRequestURI().endsWith("/auth/email-verification-requests")
                 || request.getRequestURI().endsWith("/auth/email-verifications")
                 || request.getRequestURI().endsWith("/auth/refresh")
-                || request.getRequestURI().endsWith("/auth/logout"));
+                || request.getRequestURI().endsWith("/auth/logout")
+                || request.getRequestURI().endsWith("/external/fhir-shares/access"));
     }
 
     @Override

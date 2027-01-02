@@ -1833,6 +1833,69 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 }
             }
         }
+        String shareFromDate = LocalDate.now(ZoneOffset.UTC).minusDays(1).toString();
+        String shareThroughDate = LocalDate.now(ZoneOffset.UTC).plusDays(1).toString();
+        JsonNode createdShare = body(send(post("/patients/me/fhir-shares"), patient,
+                Map.of("categories", List.of("LAB_RESULT"), "fromDate", shareFromDate,
+                        "throughDate", shareThroughDate, "durationDays", 7))
+                .andExpect(status().isCreated()));
+        String shareToken = createdShare.path("token").asText();
+        assertEquals(43, shareToken.length());
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM patient_fhir_shares WHERE token_hash = ?", Integer.class, shareToken));
+        assertEquals(shareFromDate, createdShare.path("fromDate").asText());
+        assertEquals(shareThroughDate, createdShare.path("throughDate").asText());
+        assertFalse(createdShare.has("tokenHash"));
+        var scopedResponse = mvc.perform(post("/external/fhir-shares/access")
+                .header("X-FHIR-Share-Token", shareToken)).andExpect(status().isOk()).andReturn();
+        assertEquals("application/fhir+json", scopedResponse.getResponse().getContentType());
+        assertTrue(scopedResponse.getResponse().getHeader("Cache-Control").contains("no-store"));
+        JsonNode scopedBundle = json.readTree(scopedResponse.getResponse().getContentAsByteArray());
+        Set<String> scopedResourceTypes = new HashSet<>();
+        for (JsonNode bundleEntry : scopedBundle.path("entry")) {
+            scopedResourceTypes.add(bundleEntry.path("resource").path("resourceType").asText());
+        }
+        assertEquals(Set.of("Patient", "DiagnosticReport"), scopedResourceTypes);
+        JsonNode outOfRangeShare = body(send(post("/patients/me/fhir-shares"), patient,
+                Map.of("categories", List.of("LAB_RESULT"), "throughDate",
+                        LocalDate.of(2000, 1, 1).toString(), "durationDays", 7))
+                .andExpect(status().isCreated()));
+        JsonNode outOfRangeBundle = body(mvc.perform(post("/external/fhir-shares/access")
+                .header("X-FHIR-Share-Token", outOfRangeShare.path("token").asText()))
+                .andExpect(status().isOk()));
+        Set<String> outOfRangeResourceTypes = new HashSet<>();
+        for (JsonNode bundleEntry : outOfRangeBundle.path("entry")) {
+            outOfRangeResourceTypes.add(bundleEntry.path("resource").path("resourceType").asText());
+        }
+        assertEquals(Set.of("Patient"), outOfRangeResourceTypes);
+        JsonNode shareList = body(mvc.perform(get("/patients/me/fhir-shares")
+                .header("Authorization", "Bearer " + patient)).andExpect(status().isOk()));
+        int createdShareIndex = -1;
+        for (int index = 0; index < shareList.size(); index++) {
+            if (shareList.get(index).path("id").asLong() == createdShare.path("id").asLong()) {
+                createdShareIndex = index;
+            }
+        }
+        assertTrue(createdShareIndex >= 0);
+        assertFalse(shareList.get(createdShareIndex).hasNonNull("token"));
+        assertEquals(1, shareList.get(createdShareIndex).path("accessCount").asInt());
+        assertEquals(1, shareList.get(createdShareIndex).path("recentAccesses").size());
+        mvc.perform(delete("/patients/me/fhir-shares/" + createdShare.path("id").asLong())
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isNoContent());
+        mvc.perform(post("/external/fhir-shares/access")
+                        .header("X-FHIR-Share-Token", shareToken))
+                .andExpect(status().isNotFound());
+        send(post("/patients/me/fhir-shares"), patient,
+                Map.of("categories", List.of("LAB_RESULT"), "durationDays", 31))
+                .andExpect(status().isBadRequest());
+        send(post("/patients/me/fhir-shares"), patient,
+                Map.of("categories", List.of("LAB_RESULT"), "fromDate", shareFromDate,
+                        "throughDate", LocalDate.of(2000, 1, 1).toString(), "durationDays", 7))
+                .andExpect(status().isBadRequest());
+        send(post("/patients/me/fhir-shares"), doctor,
+                Map.of("categories", List.of("LAB_RESULT"), "durationDays", 7))
+                .andExpect(status().isForbidden());
         send(post("/patient/timeline/export"), patient, Map.of("format", "UNSUPPORTED"))
                 .andExpect(status().isBadRequest());
         send(post("/patient/timeline/export"), doctor, Map.of("format", "CSV"))
@@ -1863,6 +1926,12 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         assertTrue(exportActions.contains("PATIENT_HEALTH_TIMELINE_EXPORTED_CSV"));
         assertTrue(exportActions.contains("PATIENT_HEALTH_TIMELINE_EXPORTED_PRINT"));
         assertTrue(exportActions.contains("PATIENT_HEALTH_TIMELINE_EXPORTED_FHIR"));
+        List<String> shareActions = auditEvents
+                .findByResourceTypeAndResourceIdOrderByIdAsc("PATIENT_FHIR_SHARE",
+                        createdShare.path("id").asLong()).stream()
+                .map(AuditEvent::getAction).toList();
+        assertTrue(shareActions.contains("FHIR_SHARE_CREATED"));
+        assertTrue(shareActions.contains("FHIR_SHARE_REVOKED"));
         mvc.perform(delete("/patients/me/medical-history/access-grants/" + grantId)
                         .header("Authorization", "Bearer " + patient))
                 .andExpect(status().isNoContent());

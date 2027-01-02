@@ -64,6 +64,12 @@ incorrect.
   FHIR R4 collection. Exports are available only for the patient's own account;
   the FHIR bundle is a limited mapping of this demo timeline, not a complete
   medical record or a production interoperability profile.
+- Patients can create scoped FHIR R4 share links for selected timeline
+  categories and date ranges. Link secrets are shown once, stored only as
+  SHA-256 hashes, expire within 30 days, and can be revoked. Successful accesses
+  are timestamped for the patient; anyone holding a link can use it, so shares
+  must contain synthetic demo data only. Revoking a link prevents future
+  access, but cannot recall data already downloaded.
 - Doctor-managed weekly availability in an IANA time zone, date-specific time off, and a
   patient-facing list of open 30-minute slots.
 - Time-off conflict review and in-app notices for affected patients.
@@ -311,6 +317,20 @@ API endpoints (base URL `http://localhost:8080/api`):
   Duplicate active grants are rejected. Grant and revoke actions are audited.
 - `DELETE /patients/me/medical-history/access-grants/{grantId}`: patient only;
   revokes an owned grant immediately. Repeating a revoke is safe.
+- `POST /patients/me/fhir-shares`: patient only; create a read-only share with
+  `{"categories":["LAB_RESULT"],"fromDate":"2027-01-01","throughDate":"2027-01-31","durationDays":7}`.
+  Categories must be explicitly selected; dates are optional and expiry is
+  limited to 1–30 days. The response includes a one-time token; only its hash is
+  stored.
+- `GET /patients/me/fhir-shares`: patient only; lists scope, expiry, revocation
+  state, and successful access timestamps, never the secret token.
+- `DELETE /patients/me/fhir-shares/{shareId}`: patient only; immediately
+  revokes an owned share.
+- `POST /external/fhir-shares/access`: public endpoint requiring the bearer
+  secret in the `X-FHIR-Share-Token` header; returns only the selected FHIR R4
+  resources. Invalid, expired, and revoked tokens return 404. Responses are
+  marked `no-store`; the web client keeps the token in the URL fragment and
+  removes it from browser history before accessing the share.
 - `POST /doctors`: admin only, creates a doctor account and profile; body
   `{"email":"doctor@example.com","password":"a-long-password","name":"Demo Doctor","specialization":"General"}`.
 - `GET /doctors`: authenticated doctor directory. Each doctor includes a

@@ -17,6 +17,11 @@ describe('patient medical history', () => {
     reportedAt: '2027-01-02T10:00:00Z', clinicianDecision: null, clinicianNote: null,
     clinicianConfirmedAllergies: null, reviewedAt: null,
   };
+  const fhirShare = {
+    id: 14, token: 'a'.repeat(43), categories: ['LAB_RESULT'], fromDate: null, throughDate: null,
+    createdAt: '2027-01-02T10:00:00Z', expiresAt: '2027-01-09T10:00:00Z', revokedAt: null,
+    status: 'ACTIVE', accessCount: 0, recentAccesses: [],
+  };
   let patientGrants: typeof grant[] = [];
 
   beforeEach(() => {
@@ -24,6 +29,7 @@ describe('patient medical history', () => {
     api.get.mockReset().mockImplementation((path: string) => {
       if (path === '/patients/me') return of({ id: 1, name: 'Demo Patient', phone: null });
       if (path === '/patients/me/medical-history/access-grants') return of(patientGrants);
+      if (path === '/patients/me/fhir-shares') return of([]);
       if (path === '/doctors') return of([{ id: 5, name: 'Dr. Demo', specialization: 'General' }]);
       if (path === '/patients/me/medical-history/allergy-reconciliation') return of([]);
       return of({ allergies: 'Penicillin', conditions: 'Asthma' });
@@ -31,7 +37,7 @@ describe('patient medical history', () => {
     api.put.mockReset().mockReturnValue(of({ allergies: 'Penicillin', conditions: 'Asthma' }));
     api.post.mockReset().mockImplementation((path: string) => path.includes('allergy-reconciliation')
       ? of(allergyReport)
-      : of(grant));
+      : path === '/patients/me/fhir-shares' ? of(fhirShare) : of(grant));
     api.delete.mockReset().mockReturnValue(of(undefined));
     TestBed.configureTestingModule({
       imports: [ProfilePage],
@@ -103,6 +109,67 @@ describe('patient medical history', () => {
     fixture.detectChanges();
     expect(api.delete).toHaveBeenCalledWith('/patients/me/medical-history/access-grants/9');
     expect(root.textContent).toContain('Access to Dr. Demo was revoked.');
+  });
+
+  it('creates a scoped expiring FHIR link and supports revocation', async () => {
+    const fixture = TestBed.createComponent(ProfilePage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const root: HTMLElement = fixture.nativeElement;
+    const categories = root.querySelector<HTMLSelectElement>('select[name="fhirCategories"]')!;
+    Array.from(categories.options).forEach(option => {
+      option.selected = option.textContent?.trim() === 'Lab results';
+    });
+    categories.dispatchEvent(new Event('change', { bubbles: true }));
+    fixture.detectChanges();
+    root.querySelector<HTMLFormElement>('form.fhir-share-form')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.post).toHaveBeenCalledWith('/patients/me/fhir-shares', {
+      categories: ['LAB_RESULT'], fromDate: null, throughDate: null, durationDays: 7,
+    });
+    const shareLink = root.querySelector<HTMLInputElement>('input[name="createdFhirShareUrl"]')!;
+    expect(shareLink.value).toContain('/shared/fhir#token=');
+    expect(shareLink.value).toContain('a'.repeat(43));
+
+    Array.from(root.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.trim() === 'Revoke link')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(api.delete).toHaveBeenCalledWith('/patients/me/fhir-shares/14');
+    expect(root.textContent).toContain('The FHIR share link was revoked.');
+    expect(root.querySelector('input[name="createdFhirShareUrl"]')).toBeNull();
+  });
+
+  it('shows successful external access timestamps for each share', async () => {
+    api.get.mockImplementation((path: string) => {
+      if (path === '/patients/me/fhir-shares') {
+        return of([{
+          ...fhirShare,
+          token: null,
+          accessCount: 2,
+          recentAccesses: ['2027-01-02T10:00:00Z', '2027-01-02T09:00:00Z'],
+        }]);
+      }
+      if (path === '/patients/me') return of({ id: 1, name: 'Demo Patient', phone: null });
+      if (path === '/patients/me/medical-history/access-grants') return of([]);
+      if (path === '/doctors') return of([]);
+      if (path === '/patients/me/medical-history/allergy-reconciliation') return of([]);
+      return of({ allergies: 'Penicillin', conditions: 'Asthma' });
+    });
+
+    const fixture = TestBed.createComponent(ProfilePage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.textContent).toContain('2 successful accesses');
+    expect(root.textContent).toContain('Opened');
   });
 
   it('sends allergy reports only to a doctor with active access without changing the existing list', async () => {
