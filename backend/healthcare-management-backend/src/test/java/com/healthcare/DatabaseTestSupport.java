@@ -17,6 +17,8 @@ import org.springframework.test.context.DynamicPropertySource;
 abstract class DatabaseTestSupport {
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry registry) {
+        registry.add("app.invitation-outbox.encryption-key",
+                () -> java.util.Base64.getEncoder().encodeToString(new byte[32]));
         String url = System.getenv("HEALTHCARE_MYSQL_TEST_URL");
         if (url == null) {
             registry.add("spring.flyway.enabled", () -> "false");

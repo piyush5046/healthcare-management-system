@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.awaitility.Awaitility.await;
@@ -22,7 +23,6 @@ import static org.awaitility.Awaitility.await;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.healthcare.entity.AuditEvent;
-import com.healthcare.entity.DoctorInvitation.DeliveryStatus;
 import com.healthcare.entity.UserAccount;
 import com.healthcare.entity.Notification;
 import com.healthcare.repository.NotificationRepository;
@@ -32,6 +32,7 @@ import com.healthcare.service.AppointmentService;
 import com.healthcare.service.AppointmentReminderService;
 import com.healthcare.service.AppointmentWaitlistService;
 import com.healthcare.service.DoctorInvitationDeliveryService;
+import com.healthcare.service.DoctorInvitationService;
 import com.healthcare.service.FollowUpTaskReminderService;
 import com.healthcare.service.VisitFollowUpReminderService;
 import org.springframework.boot.test.mock.mockito.MockBean;
@@ -52,6 +53,7 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -65,6 +67,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -79,7 +83,8 @@ import org.springframework.test.web.servlet.ResultActions;
         "app.auth-rate-limit.failed-login-email-max-attempts=100000",
         "app.auth-rate-limit.registration-ip-max-attempts=100000",
         "app.auth-rate-limit.email-request-ip-max-attempts=100000",
-        "app.auth-rate-limit.token-redemption-ip-max-attempts=100000"
+        "app.auth-rate-limit.token-redemption-ip-max-attempts=100000",
+        "app.invitation-outbox.poll-interval-ms=3600000"
 })
 class AppointmentIntegrationTest extends DatabaseTestSupport {
     @Autowired MockMvc mvc;
@@ -95,6 +100,8 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     @Autowired FollowUpTaskReminderService followUpTaskReminders;
     @Autowired VisitFollowUpReminderService visitFollowUpReminders;
     @Autowired DoctorInvitationDeliveryService invitationDelivery;
+    @Autowired DoctorInvitationService doctorInvitations;
+    @Autowired PlatformTransactionManager transactionManager;
     @MockBean JavaMailSender mailSender;
 
     @BeforeEach
@@ -149,8 +156,7 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                         + " && @.status == 'REVOKED')]").isNotEmpty());
         send(post("/doctors/invitations/" + doctorId + "/resend"), admin, Map.of()).andExpect(status().isOk());
         String third = invitationTokenFor(email, 3);
-        jdbc.update("UPDATE doctor_invitations SET expires_at = ? WHERE doctor_id = ?",
-                Timestamp.from(Instant.now().minusSeconds(1)), doctorId);
+        jdbc.update("UPDATE doctor_invitations SET expires_at = sent_at WHERE doctor_id = ?", doctorId);
         send(post("/auth/doctor-invitations/accept"), null,
                 Map.of("token", third, "password", "doctor-password-123")).andExpect(status().isBadRequest());
         send(post("/doctors/invitations/" + doctorId + "/resend"), admin, Map.of()).andExpect(status().isOk());
@@ -173,45 +179,227 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
-    void invitationDeliveryReportsFailuresRetriesAndInterruptedAttempts() throws Exception {
+    void invitationDeliveryRecoversAnInterruptedAttemptAndRetriesTheSameLink() throws Exception {
         String admin = login("admin@example.com", "admin-password-123");
         doThrow(new MailSendException("SMTP unavailable")).when(mailSender).send(any(SimpleMailMessage.class));
         long doctorId = body(send(post("/doctors"), admin, Map.of(
                 "email", "delivery-test@example.com", "name", "Delivery Doctor", "specialization", "General"))
                 .andExpect(status().isCreated())).path("id").asLong();
-        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> assertEquals("FAILED", jdbc.queryForObject(
-                "SELECT delivery_status FROM doctor_invitations WHERE doctor_id = ?", String.class, doctorId)));
-        mvc.perform(get("/doctors/invitations").header("Authorization", "Bearer " + admin))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.doctorId == " + doctorId
-                        + " && @.deliveryStatus == 'FAILED')]").isNotEmpty());
-        String oldHash = jdbc.queryForObject("SELECT token_hash FROM doctor_invitations WHERE doctor_id = ?",
+        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> assertEquals(1, jdbc.queryForObject(
+                "SELECT delivery_attempts FROM doctor_invitations WHERE doctor_id = ?", Integer.class, doctorId)));
+        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> assertEquals("SMTP_ERROR", jdbc.queryForObject(
+                "SELECT delivery_error FROM doctor_invitations WHERE doctor_id = ?", String.class, doctorId)));
+        String firstToken = invitationTokenFor("delivery-test@example.com", 1);
+        String ciphertext = jdbc.queryForObject("SELECT encrypted_token FROM doctor_invitations WHERE doctor_id = ?",
                 String.class, doctorId);
+        assertNotNull(ciphertext);
+        assertFalse(ciphertext.contains(firstToken));
+        invitationDelivery.dispatchDue();
+        verify(mailSender, org.mockito.Mockito.times(1)).send(any(SimpleMailMessage.class));
+        String invitationList = mvc.perform(get("/doctors/invitations").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.doctorId == " + doctorId
+                        + " && @.deliveryStatus == 'QUEUED' && @.deliveryAttempts == 1)]").isNotEmpty())
+                .andReturn().getResponse().getContentAsString();
+        assertFalse(invitationList.contains(firstToken));
+        assertFalse(invitationList.contains(ciphertext));
+        Instant nextAttempt = null;
+        for (JsonNode item : json.readTree(invitationList)) {
+            if (item.path("doctorId").asLong() == doctorId) {
+                nextAttempt = Instant.parse(item.path("nextAttemptAt").asText());
+            }
+        }
+        assertNotNull(nextAttempt);
+        assertTrue(nextAttempt.isAfter(Instant.now().plusSeconds(50)));
+        assertTrue(nextAttempt.isBefore(Instant.now().plusSeconds(65)));
 
+        jdbc.update("UPDATE doctor_invitations SET next_attempt_at = sent_at, delivery_lease_id = ?, "
+                        + "delivery_lease_until = expires_at WHERE doctor_id = ?", "dead-worker", doctorId);
         doNothing().when(mailSender).send(any(SimpleMailMessage.class));
-        send(post("/doctors/invitations/" + doctorId + "/resend"), admin, Map.of())
-                .andExpect(status().isOk()).andExpect(jsonPath("$.deliveryStatus").value("QUEUED"));
-        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> assertEquals("SENT", jdbc.queryForObject(
-                "SELECT delivery_status FROM doctor_invitations WHERE doctor_id = ?", String.class, doctorId)));
+        invitationDelivery.dispatchDue();
+        assertEquals(1, jdbc.queryForObject("SELECT delivery_attempts FROM doctor_invitations WHERE doctor_id = ?",
+                Integer.class, doctorId));
+        jdbc.update("UPDATE doctor_invitations SET delivery_lease_until = sent_at WHERE doctor_id = ?", doctorId);
+        invitationDelivery.dispatchDue();
+        assertEquals("SENT", jdbc.queryForObject(
+                "SELECT delivery_status FROM doctor_invitations WHERE doctor_id = ?", String.class, doctorId));
+        assertEquals(firstToken, invitationTokenFor("delivery-test@example.com", 2));
+        assertEquals(null, jdbc.queryForObject("SELECT encrypted_token FROM doctor_invitations WHERE doctor_id = ?",
+                String.class, doctorId));
         mvc.perform(get("/doctors/invitations").header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.doctorId == " + doctorId
                         + " && @.deliveryStatus == 'SENT')]").isNotEmpty());
-        String currentHash = jdbc.queryForObject("SELECT token_hash FROM doctor_invitations WHERE doctor_id = ?",
-                String.class, doctorId);
-        assertFalse(oldHash.equals(currentHash));
-        jdbc.update("UPDATE doctor_invitations SET delivery_status = 'QUEUED' WHERE doctor_id = ?", doctorId);
-        invitationDelivery.finish(doctorId, oldHash, DeliveryStatus.FAILED);
-        assertEquals("QUEUED", jdbc.queryForObject("SELECT delivery_status FROM doctor_invitations WHERE doctor_id = ?",
+    }
+
+    @Test
+    void rolledBackInvitationDoesNotQueueOrSendAnEmail() {
+        Long adminId = users.findByEmail("admin@example.com").orElseThrow().getId();
+        var transaction = new TransactionTemplate(transactionManager);
+        assertThrows(IllegalStateException.class, () -> transaction.executeWithoutResult(status -> {
+            doctorInvitations.create("delivery-rollback@example.com", "Rollback Doctor", "General", adminId);
+            throw new IllegalStateException("Rollback test");
+        }));
+        assertFalse(users.existsByEmail("delivery-rollback@example.com"));
+        verify(mailSender, org.mockito.Mockito.never()).send(org.mockito.ArgumentMatchers.argThat(
+                (SimpleMailMessage message) -> message.getTo() != null
+                        && List.of(message.getTo()).contains("delivery-rollback@example.com")));
+    }
+
+    @Test
+    void invitationDeliveryStopsAfterFiveFailuresAndErasesThePayload() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        doThrow(new MailSendException("SMTP unavailable")).when(mailSender).send(any(SimpleMailMessage.class));
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "delivery-fail@example.com", "name", "Failure Doctor", "specialization", "General"))
+                .andExpect(status().isCreated())).path("id").asLong();
+        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> assertEquals("SMTP_ERROR", jdbc.queryForObject(
+                "SELECT delivery_error FROM doctor_invitations WHERE doctor_id = ?", String.class, doctorId)));
+        for (int attempt = 1; attempt < 5; attempt++) {
+            String list = mvc.perform(get("/doctors/invitations").header("Authorization", "Bearer " + admin))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            Instant nextAttempt = null;
+            for (JsonNode item : json.readTree(list)) {
+                if (item.path("doctorId").asLong() == doctorId) {
+                    nextAttempt = Instant.parse(item.path("nextAttemptAt").asText());
+                }
+            }
+            assertNotNull(nextAttempt);
+            long delaySeconds = 60L << (attempt - 1);
+            assertTrue(nextAttempt.isAfter(Instant.now().plusSeconds(delaySeconds - 15)));
+            assertTrue(nextAttempt.isBefore(Instant.now().plusSeconds(delaySeconds + 15)));
+            jdbc.update("UPDATE doctor_invitations SET next_attempt_at = sent_at WHERE doctor_id = ?", doctorId);
+            invitationDelivery.dispatchDue();
+        }
+        assertEquals("FAILED", jdbc.queryForObject("SELECT delivery_status FROM doctor_invitations WHERE doctor_id = ?",
                 String.class, doctorId));
-        jdbc.update("UPDATE doctor_invitations SET sent_at = ? WHERE doctor_id = ?",
-                Timestamp.from(Instant.now().minusSeconds(301)), doctorId);
-        mvc.perform(get("/doctors/invitations").header("Authorization", "Bearer " + admin))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.doctorId == " + doctorId
-                        + " && @.deliveryStatus == 'UNKNOWN')]").isNotEmpty());
+        assertEquals(5, jdbc.queryForObject("SELECT delivery_attempts FROM doctor_invitations WHERE doctor_id = ?",
+                Integer.class, doctorId));
+        assertEquals(null, jdbc.queryForObject("SELECT encrypted_token FROM doctor_invitations WHERE doctor_id = ?",
+                String.class, doctorId));
+    }
+
+    @Test
+    void expiredInvitationDeliveryIsDiscardedWithoutSendingAgain() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        doThrow(new MailSendException("SMTP unavailable")).when(mailSender).send(any(SimpleMailMessage.class));
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "delivery-expired@example.com", "name", "Expired Doctor", "specialization", "General"))
+                .andExpect(status().isCreated())).path("id").asLong();
+        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> assertEquals("SMTP_ERROR", jdbc.queryForObject(
+                "SELECT delivery_error FROM doctor_invitations WHERE doctor_id = ?", String.class, doctorId)));
+        jdbc.update("UPDATE doctor_invitations SET next_attempt_at = sent_at, expires_at = sent_at WHERE doctor_id = ?",
+                doctorId);
+        invitationDelivery.dispatchDue();
+        assertEquals("EXPIRED", jdbc.queryForObject("SELECT delivery_error FROM doctor_invitations WHERE doctor_id = ?",
+                String.class, doctorId));
+        assertEquals(null, jdbc.queryForObject("SELECT encrypted_token FROM doctor_invitations WHERE doctor_id = ?",
+                String.class, doctorId));
+        verify(mailSender, org.mockito.Mockito.times(1)).send(any(SimpleMailMessage.class));
+    }
+
+    @Test
+    void revocationRemovesQueuedPayloadAndCancelsRetries() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        doThrow(new MailSendException("SMTP unavailable")).when(mailSender).send(any(SimpleMailMessage.class));
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "delivery-revoke@example.com", "name", "Revoked Doctor", "specialization", "General"))
+                .andExpect(status().isCreated())).path("id").asLong();
+        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> assertEquals("SMTP_ERROR", jdbc.queryForObject(
+                "SELECT delivery_error FROM doctor_invitations WHERE doctor_id = ?", String.class, doctorId)));
         mvc.perform(delete("/doctors/invitations/" + doctorId).header("Authorization", "Bearer " + admin))
                 .andExpect(status().isNoContent());
-        assertFalse(invitationDelivery.isCurrent(doctorId, currentHash));
-        invitationDelivery.finish(doctorId, currentHash, DeliveryStatus.SENT);
+        assertEquals(null, jdbc.queryForObject("SELECT encrypted_token FROM doctor_invitations WHERE doctor_id = ?",
+                String.class, doctorId));
+        invitationDelivery.dispatchDue();
+        verify(mailSender, org.mockito.Mockito.times(1)).send(any(SimpleMailMessage.class));
+    }
+
+    @Test
+    void corruptEncryptedPayloadIsReportedAndDiscarded() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        doThrow(new MailSendException("SMTP unavailable")).when(mailSender).send(any(SimpleMailMessage.class));
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "delivery-corrupt@example.com", "name", "Corrupt Doctor", "specialization", "General"))
+                .andExpect(status().isCreated())).path("id").asLong();
+        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> assertEquals("SMTP_ERROR", jdbc.queryForObject(
+                "SELECT delivery_error FROM doctor_invitations WHERE doctor_id = ?", String.class, doctorId)));
+        jdbc.update("UPDATE doctor_invitations SET encrypted_token = ?, next_attempt_at = sent_at WHERE doctor_id = ?",
+                "invalid ciphertext", doctorId);
+        invitationDelivery.dispatchDue();
+        assertEquals("KEY_ERROR", jdbc.queryForObject("SELECT delivery_error FROM doctor_invitations WHERE doctor_id = ?",
+                String.class, doctorId));
+        assertEquals(null, jdbc.queryForObject("SELECT encrypted_token FROM doctor_invitations WHERE doctor_id = ?",
+                String.class, doctorId));
+        verify(mailSender, org.mockito.Mockito.times(1)).send(any(SimpleMailMessage.class));
+    }
+
+    @Test
+    void staleDeliveryCannotOverwriteAResentInvitation() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        doThrow(new MailSendException("SMTP unavailable")).when(mailSender).send(any(SimpleMailMessage.class));
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "delivery-race@example.com", "name", "Race Doctor", "specialization", "General"))
+                .andExpect(status().isCreated())).path("id").asLong();
+        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> assertEquals("SMTP_ERROR", jdbc.queryForObject(
+                "SELECT delivery_error FROM doctor_invitations WHERE doctor_id = ?", String.class, doctorId)));
+        String oldToken = invitationTokenFor("delivery-race@example.com", 1);
+        CountDownLatch sending = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        doAnswer(invocation -> {
+            if (calls.incrementAndGet() == 1) {
+                sending.countDown();
+                if (!release.await(10, TimeUnit.SECONDS)) throw new MailSendException("Test timed out");
+            }
+            return null;
+        }).when(mailSender).send(any(SimpleMailMessage.class));
+        jdbc.update("UPDATE doctor_invitations SET next_attempt_at = sent_at WHERE doctor_id = ?", doctorId);
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var oldAttempt = executor.submit(invitationDelivery::dispatchDue);
+            try {
+                assertTrue(sending.await(5, TimeUnit.SECONDS));
+                invitationDelivery.dispatchDue();
+                assertEquals(1, calls.get());
+                send(post("/doctors/invitations/" + doctorId + "/resend"), admin, Map.of())
+                        .andExpect(status().isOk());
+                await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> assertEquals("SENT", jdbc.queryForObject(
+                        "SELECT delivery_status FROM doctor_invitations WHERE doctor_id = ?", String.class, doctorId)));
+                String newToken = invitationTokenFor("delivery-race@example.com", 3);
+                assertFalse(oldToken.equals(newToken));
+            } finally {
+                release.countDown();
+            }
+            oldAttempt.get(5, TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+        assertEquals("SENT", jdbc.queryForObject("SELECT delivery_status FROM doctor_invitations WHERE doctor_id = ?",
+                String.class, doctorId));
+        assertEquals(1, jdbc.queryForObject("SELECT delivery_attempts FROM doctor_invitations WHERE doctor_id = ?",
+                Integer.class, doctorId));
+        assertEquals(null, jdbc.queryForObject("SELECT encrypted_token FROM doctor_invitations WHERE doctor_id = ?",
+                String.class, doctorId));
+    }
+
+    @Test
+    void finalInterruptedAttemptIsReportedAsUnknown() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        doThrow(new MailSendException("SMTP unavailable")).when(mailSender).send(any(SimpleMailMessage.class));
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "delivery-interrupted@example.com", "name", "Interrupted Doctor", "specialization", "General"))
+                .andExpect(status().isCreated())).path("id").asLong();
+        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> assertEquals("SMTP_ERROR", jdbc.queryForObject(
+                "SELECT delivery_error FROM doctor_invitations WHERE doctor_id = ?", String.class, doctorId)));
+        jdbc.update("UPDATE doctor_invitations SET delivery_attempts = 5, next_attempt_at = sent_at, "
+                        + "delivery_lease_id = ?, delivery_lease_until = sent_at WHERE doctor_id = ?",
+                "dead-worker", doctorId);
+        invitationDelivery.dispatchDue();
         assertEquals("UNKNOWN", jdbc.queryForObject("SELECT delivery_status FROM doctor_invitations WHERE doctor_id = ?",
+                String.class, doctorId));
+        assertEquals("INTERRUPTED", jdbc.queryForObject("SELECT delivery_error FROM doctor_invitations WHERE doctor_id = ?",
+                String.class, doctorId));
+        assertEquals(null, jdbc.queryForObject("SELECT encrypted_token FROM doctor_invitations WHERE doctor_id = ?",
                 String.class, doctorId));
     }
 

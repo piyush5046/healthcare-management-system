@@ -8,9 +8,9 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
-import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.data.domain.Pageable;
 
 public interface DoctorInvitationRepository extends JpaRepository<DoctorInvitation, Long> {
     @Query("SELECT invitation.doctor.id FROM DoctorInvitation invitation WHERE invitation.tokenHash = :tokenHash")
@@ -22,13 +22,10 @@ public interface DoctorInvitationRepository extends JpaRepository<DoctorInvitati
 
     List<DoctorInvitation> findByDoctor_User_AccountActiveFalseOrderBySentAtDesc();
 
-    boolean existsByDoctor_IdAndTokenHashAndDeliveryStatusAndExpiresAtAfter(
-            Long doctorId, String tokenHash, DeliveryStatus status, Instant now);
-
-    @Modifying
-    @Query("UPDATE DoctorInvitation invitation SET invitation.deliveryStatus = :result "
-            + "WHERE invitation.doctor.id = :doctorId AND invitation.tokenHash = :tokenHash "
-            + "AND invitation.deliveryStatus = :queued")
-    int finishDelivery(@Param("doctorId") Long doctorId, @Param("tokenHash") String tokenHash,
-                       @Param("queued") DeliveryStatus queued, @Param("result") DeliveryStatus result);
+    @Query("SELECT invitation.doctor.id FROM DoctorInvitation invitation "
+            + "WHERE invitation.deliveryStatus = :status AND invitation.encryptedToken IS NOT NULL "
+            + "AND invitation.nextAttemptAt <= :now "
+            + "AND (invitation.deliveryLeaseUntil IS NULL OR invitation.deliveryLeaseUntil <= :now) "
+            + "ORDER BY invitation.nextAttemptAt, invitation.doctor.id")
+    List<Long> findDueDeliveries(@Param("status") DeliveryStatus status, @Param("now") Instant now, Pageable page);
 }

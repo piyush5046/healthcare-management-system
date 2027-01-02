@@ -10,7 +10,8 @@ describe('doctor invitations', () => {
   const invitation = {
     doctorId: 7, name: 'Demo Doctor', email: 'doctor@example.com',
     sentAt: '2090-01-01T10:00:00Z', expiresAt: '2090-01-02T10:00:00Z',
-    status: 'PENDING', deliveryStatus: 'FAILED',
+    status: 'PENDING', deliveryStatus: 'FAILED', deliveryAttempts: 5, lastAttemptAt: '2090-01-02T08:00:00Z',
+    nextAttemptAt: null, deliveryError: 'SMTP_ERROR',
   };
   const api = { get: vi.fn(), post: vi.fn(), delete: vi.fn() };
 
@@ -84,7 +85,7 @@ describe('doctor invitations', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;
-    expect(root.textContent).toContain('Delivery failed. Check mail settings and resend.');
+    expect(root.textContent).toContain('Delivery failed after 5 attempts. Check mail settings and resend.');
     api.get.mockImplementation((path: string) => of(path === '/doctors/invitations'
       ? [{ ...invitation, deliveryStatus: 'SENT' }] : []));
     Array.from(root.querySelectorAll('button'))
@@ -93,6 +94,18 @@ describe('doctor invitations', () => {
     fixture.detectChanges();
     expect(root.textContent).toContain('Accepted by the mail server');
     expect(root.textContent).toContain('inbox delivery is not guaranteed');
+  });
+
+  it('shows a scheduled automatic retry', async () => {
+    api.get.mockImplementation((path: string) => of(path === '/doctors/invitations'
+      ? [{ ...invitation, deliveryStatus: 'QUEUED', deliveryAttempts: 2, nextAttemptAt: '2090-01-02T09:00:00Z' }]
+      : []));
+    const fixture = TestBed.createComponent(DoctorsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Attempts: 2 of 5');
+    expect(fixture.nativeElement.textContent).toContain('Automatic retry after');
   });
 
   it.each([

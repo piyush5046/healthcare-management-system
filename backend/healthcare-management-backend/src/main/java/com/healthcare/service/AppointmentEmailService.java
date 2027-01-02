@@ -2,32 +2,24 @@ package com.healthcare.service;
 
 import com.healthcare.entity.Appointment;
 import com.healthcare.entity.AppointmentRescheduleRequest;
-import com.healthcare.entity.DoctorInvitation.DeliveryStatus;
 import com.healthcare.entity.UserAccount;
 import java.time.Instant;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.MailException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
 
 @Service
 public class AppointmentEmailService {
-    private static final Logger log = LoggerFactory.getLogger(AppointmentEmailService.class);
     private final JavaMailSender mailSender;
     private final String from;
-    private final DoctorInvitationDeliveryService invitationDelivery;
 
-    public AppointmentEmailService(JavaMailSender mailSender, @Value("${spring.mail.username}") String from,
-                                   DoctorInvitationDeliveryService invitationDelivery) {
+    public AppointmentEmailService(JavaMailSender mailSender, @Value("${spring.mail.username}") String from) {
         this.mailSender = mailSender;
         this.from = from;
-        this.invitationDelivery = invitationDelivery;
     }
 
     public void sendReminder(UserAccount recipient, long appointmentId, Instant startsAt, int leadMinutes) {
@@ -86,22 +78,11 @@ public class AppointmentEmailService {
                         + "\n\nThis link expires in 24 hours. If you did not expect this email, you can ignore it.");
     }
 
-    @Async
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
-    public void sendDoctorInvitation(DoctorInvitationEmailRequested request) {
-        if (!invitationDelivery.isCurrent(request.doctorId(), request.tokenHash())) return;
-        try {
-            send(request.recipient(), "Activate your healthcare demo doctor account",
-                    "Use this link to verify your email and choose your password:\n" + request.invitationLink()
-                            + "\n\nThis link expires in 24 hours. Only the most recent invitation link works."
-                            + " If you did not expect this email, you can ignore it.");
-        } catch (MailException error) {
-            log.warn("Doctor invitation delivery failed for doctor {} ({})", request.doctorId(),
-                    error.getClass().getSimpleName());
-            invitationDelivery.finish(request.doctorId(), request.tokenHash(), DeliveryStatus.FAILED);
-            return;
-        }
-        invitationDelivery.finish(request.doctorId(), request.tokenHash(), DeliveryStatus.SENT);
+    public void sendDoctorInvitation(String recipient, String invitationLink) {
+        send(recipient, "Activate your healthcare demo doctor account",
+                "Use this link to verify your email and choose your password:\n" + invitationLink
+                        + "\n\nThis link expires in 24 hours. Only the most recent invitation link works."
+                        + " If you did not expect this email, you can ignore it.");
     }
 
     private void send(UserAccount recipient, String subject, String text) {

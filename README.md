@@ -113,11 +113,21 @@ environment variables before starting:
 export DB_USERNAME='your-local-database-user'
 export DB_PASSWORD='your-local-database-password'
 export JWT_SECRET="$(openssl rand -base64 32)"
+export INVITATION_OUTBOX_KEY='your-stable-base64-encoded-32-byte-key'
 cd backend/healthcare-management-backend
 mvn spring-boot:run
 ```
 
 Keep the JWT secret stable across restarts if existing tokens need to remain valid.
+Generate the invitation outbox key once with `openssl rand -base64 32`,
+separately from the JWT secret; store it securely outside the database and
+reuse the same Base64-encoded 32-byte value
+across restarts and all application instances. Do not generate a new key on
+every startup. The backend refuses to start without a valid key. A lost or
+changed key prevents decryption of pending invitations; after correcting the
+key, administrators must resend any invitations marked as failed. Drain pending
+invitations before planned key rotation, stop all instances, then update the key
+on all instances together. Do not store the key with database backups.
 The default database URL can be overridden using `DB_URL`. Flyway creates and
 versions the schema on startup; Hibernate validates it rather than changing it.
 The database account needs permissions to create and alter tables and indexes,
@@ -199,14 +209,23 @@ links. If the activation page is refreshed, open the email link again.
 Existing doctor accounts remain active. Email ownership does not verify medical
 licensure. Use synthetic data only.
 
-The invitation list shows delivery as queued, sent, failed or unknown. Refresh
-the list to see updates; sent means SMTP accepted the message, not that it
-reached the inbox. Failed deliveries can be retried using Resend, which creates
-a new link and invalidates earlier ones. Delivery attempts are asynchronous,
-not a durable mail queue: after five minutes without a recorded result, or for
-invitations created before delivery tracking, the status is unknown. A mail
-server might still have accepted an unknown attempt, so use only the newest
-link after resending. Invitation secrets are not stored for automatic retries.
+The invitation list shows delivery as queued, sent, failed or unknown, along
+with attempt and retry information. Refresh the list to see updates; sent
+means SMTP accepted the message, not that it reached the inbox. Invitations
+are queued transactionally and their tokens are stored encrypted with the
+outbox key while delivery is pending. The worker retries SMTP failures up to
+five attempts, with one-, two-, four- and eight-minute delays, and recovers
+interrupted attempts after a two-minute lease. Multiple application instances
+must use the same key and synchronized clocks.
+
+SMTP cannot guarantee exactly-once delivery: an interrupted attempt may have
+been accepted and a retry may send a duplicate containing the same link.
+Resend creates a new link and invalidates earlier ones. Revocation and
+activation clear pending payloads; completed or failed deliveries also clear
+them, and expired payloads are cleared on the next worker poll. A previously
+started SMTP send cannot be recalled. Old queued invitations without a stored
+payload remain unknown; administrators can resend them. If a final attempt is
+interrupted, its outcome is also unknown and the administrator can resend.
 
 Doctors must set and save weekly availability before patients can book.
 Schedules use the doctor's selected IANA time zone (UTC for existing doctors
@@ -387,7 +406,9 @@ API endpoints (base URL `http://localhost:8080/api`):
 - `GET /doctors/invitations`: admin only, lists pending, expired and revoked
   invitations for inactive doctor accounts, including `deliveryStatus`
   (`QUEUED`, `SENT`, `FAILED`, or `UNKNOWN`). `SENT` indicates SMTP
-  acceptance, not delivery to the inbox.
+  acceptance, not delivery to the inbox. `deliveryAttempts`, `lastAttemptAt`,
+  `nextAttemptAt` and `deliveryError` describe the latest delivery state;
+  errors are `SMTP_ERROR`, `KEY_ERROR`, `EXPIRED` or `INTERRUPTED`.
 - `POST /doctors/invitations/{doctorId}/resend`: admin only, sends a new
   24-hour invitation and invalidates the previous link.
 - `DELETE /doctors/invitations/{doctorId}`: admin only, revokes the invitation
