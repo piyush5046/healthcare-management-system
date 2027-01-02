@@ -237,6 +237,16 @@ export interface PatientPrescription {
   canRequestRefill: boolean;
   refillRequests: RefillRequest[];
 }
+export interface MedicationDoseEvent {
+  id: number;
+  prescriptionId: number;
+  appointmentId: number;
+  patientId: number;
+  medication: string;
+  dosage: string;
+  loggedAt: string;
+  status: 'TAKEN' | 'MISSED';
+}
 export interface DoctorRefillRequest {
   id: number;
   prescriptionId: number;

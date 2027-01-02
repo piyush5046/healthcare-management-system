@@ -39,6 +39,9 @@ incorrect.
   patients can mark them complete or request help, and doctors can reopen them.
 - Patient medication list with synthetic prescription refill requests; the
   prescribing doctor can approve or decline each request with a note.
+- Patient-reported medication dose history, with taken or missed entries visible
+  to the prescribing doctor. Entries are self-reported and provide no reminders
+  or dose guidance.
 - Patient care overview with upcoming appointments, recent lab results and visit
   summaries, plus open tasks; doctors get a queue of tasks needing help or overdue.
 - Doctor-managed weekly availability in an IANA time zone, date-specific time off, and a
