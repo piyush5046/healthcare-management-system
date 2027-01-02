@@ -11,6 +11,8 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import java.time.Instant;
 import java.time.LocalDate;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "patient_fhir_shares")
@@ -24,6 +26,7 @@ public class PatientFhirShare {
     private UserAccount patient;
 
     @Column(name = "token_hash", nullable = false, updatable = false, unique = true, length = 64)
+    @JdbcTypeCode(SqlTypes.CHAR)
     private String tokenHash;
 
     @Column(nullable = false, updatable = false, length = 255)
