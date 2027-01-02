@@ -1214,6 +1214,31 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         mvc.perform(get("/doctor/refill-requests").header("Authorization", "Bearer " + patient))
                 .andExpect(status().isForbidden());
 
+        String doseEventsPath = "/patient/medication-dose-events";
+        String firstDosePath = "/patient/prescriptions/" + firstPrescriptionId + "/dose-events";
+        send(post(firstDosePath), patient, Map.of("status", "INVALID")).andExpect(status().isBadRequest());
+        send(post(firstDosePath), otherPatient, Map.of("status", "TAKEN")).andExpect(status().isNotFound());
+        send(post(firstDosePath), doctor, Map.of("status", "TAKEN")).andExpect(status().isForbidden());
+        send(post(firstDosePath), patient, Map.of("status", "TAKEN"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("TAKEN"))
+                .andExpect(jsonPath("$.prescriptionId").value(firstPrescriptionId));
+        send(post("/patient/prescriptions/" + secondPrescriptionId + "/dose-events"), patient,
+                Map.of("status", "MISSED")).andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("MISSED"));
+        mvc.perform(get(doseEventsPath).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2));
+        mvc.perform(get(doseEventsPath).header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/doctor/medication-adherence").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[?(@.status == 'TAKEN')]").isNotEmpty())
+                .andExpect(jsonPath("$[?(@.status == 'MISSED')]").isNotEmpty());
+        mvc.perform(get("/doctor/medication-adherence").header("Authorization", "Bearer " + otherDoctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.type == 'MEDICATION_DOSE_REPORTED')]").isNotEmpty());
+
         JsonNode firstRequest = body(send(post("/patient/prescriptions/" + firstPrescriptionId + "/refill-requests"),
                 patient, Map.of("note", "Synthetic patient note")).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("PENDING")));

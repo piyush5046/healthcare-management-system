@@ -2,16 +2,16 @@ import { CommonModule } from '@angular/common';
 import { Component, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, forkJoin } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { AuthService } from '../core/auth.service';
-import { DoctorRefillRequest, PatientPrescription, RefillRequestStatus } from '../core/models';
+import { DoctorRefillRequest, MedicationDoseEvent, PatientPrescription, RefillRequestStatus } from '../core/models';
 
 @Component({
   imports: [CommonModule, FormsModule, RouterLink],
   template: `
-    <div class="page-heading"><div><div class="eyebrow">MEDICATIONS & REFILLS</div><h1>{{ auth.account()?.role === 'DOCTOR' ? 'Refill requests' : 'My medications' }}</h1><p>{{ auth.account()?.role === 'DOCTOR' ? 'Review synthetic refill requests from your patients.' : 'Review prescriptions from your visits and request a refill for clinician review.' }}</p></div><button class="button secondary" type="button" (click)="load()" [disabled]="loading()">Refresh</button></div>
-    <div class="notice warning">Demo only. Refill requests do not create or renew a prescription and are not medical advice.</div>
+    <div class="page-heading"><div><div class="eyebrow">MEDICATIONS & REFILLS</div><h1>{{ auth.account()?.role === 'DOCTOR' ? 'Medication activity' : 'My medications' }}</h1><p>{{ auth.account()?.role === 'DOCTOR' ? 'Review patient-reported dose activity and synthetic refill requests.' : 'Review prescriptions from your visits and request a refill for clinician review.' }}</p></div><button class="button secondary" type="button" (click)="load()" [disabled]="loading()">Refresh</button></div>
+    <div class="notice warning">Demo only. Dose entries are self-reported; they do not provide reminders, dosing advice, or prescription changes. Follow your clinician's instructions.</div>
     @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
     @if (success()) { <div class="notice success" role="status">{{ success() }}</div> }
     @if (loading()) { <div class="loading">Loading medication records…</div> }
@@ -23,12 +23,19 @@ import { DoctorRefillRequest, PatientPrescription, RefillRequestStatus } from '.
             @if (prescription.canRequestRefill) { <button class="button secondary" type="button" (click)="requestRefill(prescription)" [disabled]="busy()">Request refill review</button> }
             @else if (pending(prescription)) { <span class="badge scheduled">Pending review</span> }
           </div><p class="preserve-lines">{{ prescription.instructions }}</p>
+          <div class="actions"><button class="button secondary" type="button" (click)="recordDose(prescription, 'TAKEN')" [disabled]="busy()">Log dose taken</button><button class="button subtle" type="button" (click)="recordDose(prescription, 'MISSED')" [disabled]="busy()">Log dose missed</button></div>
           @if (prescription.refillRequests.length > 0) { <div class="detail-section"><strong>Request history</strong>
             @for (request of prescription.refillRequests; track request.id) {
               <div class="list-row"><div class="row-main"><strong>{{ statusLabel(request.status) }}</strong><small>Requested {{ request.requestedAt | date:'medium' }}</small>@if (request.patientNote) { <small>Your note: {{ request.patientNote }}</small> }@if (request.doctorNote) { <small>Doctor note: {{ request.doctorNote }}</small> }</div><span class="badge" [class]="request.status.toLowerCase()">{{ statusLabel(request.status) }}</span></div>
             }
           </div> }
           </article>
+        }
+      </section>
+      <section class="card"><div class="card-header"><div><div class="eyebrow">SELF-REPORTED HISTORY</div><h2>Dose activity</h2></div><span class="count-pill">{{ doseEvents().length }}</span></div>
+        @if (doseEvents().length === 0) { <div class="empty"><strong>No dose entries yet</strong><p>Use a medication's log buttons to record a taken or missed dose.</p></div> }
+        @for (event of doseEvents(); track event.id) {
+          <div class="list-row"><div class="row-main"><strong>{{ event.medication }} · {{ event.status === 'TAKEN' ? 'Taken' : 'Missed' }}</strong><small>Logged {{ event.loggedAt | date:'medium' }} · Appointment #{{ event.appointmentId }}</small></div><span class="badge" [class]="event.status.toLowerCase()">{{ event.status === 'TAKEN' ? 'Taken' : 'Missed' }}</span></div>
         }
       </section>
     } @else if (auth.account()?.role === 'DOCTOR') {
@@ -43,6 +50,12 @@ import { DoctorRefillRequest, PatientPrescription, RefillRequestStatus } from '.
           </article>
         }
       </section>
+      <section class="card"><div class="card-header"><div><div class="eyebrow">PATIENT-REPORTED</div><h2>Recent dose activity</h2></div><span class="count-pill">{{ doseEvents().length }}</span></div>
+        @if (doseEvents().length === 0) { <div class="empty"><strong>No patient dose entries</strong><p>Patient reports for prescriptions you created will appear here.</p></div> }
+        @for (event of doseEvents(); track event.id) {
+          <article class="detail-item"><div class="card-header"><div><strong>{{ event.medication }}</strong><small>Patient #{{ event.patientId }} · {{ event.dosage }} · {{ event.loggedAt | date:'medium' }}</small></div><span class="badge" [class]="event.status.toLowerCase()">{{ event.status === 'TAKEN' ? 'Taken' : 'Missed' }}</span></div><a class="text-link" [routerLink]="['/appointments']" [queryParams]="{ appointmentId: event.appointmentId }">View visit →</a></article>
+        }
+      </section>
     }
   `,
 })
@@ -51,6 +64,7 @@ export class MedicationsPage implements OnInit {
   private readonly api = inject(ApiService);
   protected readonly prescriptions = signal<PatientPrescription[]>([]);
   protected readonly requests = signal<DoctorRefillRequest[]>([]);
+  protected readonly doseEvents = signal<MedicationDoseEvent[]>([]);
   protected readonly loading = signal(true);
   protected readonly busy = signal(false);
   protected readonly error = signal('');
@@ -64,9 +78,19 @@ export class MedicationsPage implements OnInit {
     this.error.set('');
     try {
       if (this.auth.account()?.role === 'PATIENT') {
-        this.prescriptions.set(await firstValueFrom(this.api.get<PatientPrescription[]>('/patient/medications')));
+        const data = await firstValueFrom(forkJoin({
+          prescriptions: this.api.get<PatientPrescription[]>('/patient/medications'),
+          doseEvents: this.api.get<MedicationDoseEvent[]>('/patient/medication-dose-events'),
+        }));
+        this.prescriptions.set(data.prescriptions);
+        this.doseEvents.set(data.doseEvents);
       } else if (this.auth.account()?.role === 'DOCTOR') {
-        this.requests.set(await firstValueFrom(this.api.get<DoctorRefillRequest[]>('/doctor/refill-requests')));
+        const data = await firstValueFrom(forkJoin({
+          requests: this.api.get<DoctorRefillRequest[]>('/doctor/refill-requests'),
+          doseEvents: this.api.get<MedicationDoseEvent[]>('/doctor/medication-adherence'),
+        }));
+        this.requests.set(data.requests);
+        this.doseEvents.set(data.doseEvents);
       }
     } catch (error: unknown) {
       this.error.set(errorMessage(error));
@@ -93,6 +117,25 @@ export class MedicationsPage implements OnInit {
       ));
       await this.load();
       this.success.set('Your refill request was sent to the prescribing doctor for review.');
+    } catch (error: unknown) {
+      this.error.set(errorMessage(error));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  protected async recordDose(prescription: PatientPrescription, status: 'TAKEN' | 'MISSED'): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    this.success.set('');
+    try {
+      await firstValueFrom(this.api.post(
+        `/patient/prescriptions/${prescription.prescriptionId}/dose-events`, { status },
+      ));
+      await this.load();
+      if (!this.error()) {
+        this.success.set(`Dose marked ${status.toLowerCase()}. Your prescribing doctor has been notified.`);
+      }
     } catch (error: unknown) {
       this.error.set(errorMessage(error));
     } finally {

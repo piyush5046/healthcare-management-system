@@ -20,9 +20,11 @@ describe('medications page', () => {
     refillRequests: [],
   };
   let requested = false;
+  let doseReported = false;
 
   beforeEach(() => {
     requested = false;
+    doseReported = false;
     api.get.mockReset();
     api.post.mockReset();
     api.patch.mockReset();
@@ -38,16 +40,27 @@ describe('medications page', () => {
           }] : [],
         }]);
       }
+      if (path === '/patient/medication-dose-events') return of(doseReported ? [{
+        id: 20, prescriptionId: 7, appointmentId: 12, patientId: 2,
+        medication: 'Synthetic medication', dosage: 'Synthetic dosage',
+        loggedAt: '2090-01-02T10:00:00Z', status: 'TAKEN',
+      }] : []);
       if (path === '/doctor/refill-requests') return of([{
         id: 10, prescriptionId: 7, appointmentId: 12, patientId: 5,
         medication: 'Synthetic medication', dosage: 'Synthetic dosage',
         instructions: 'Synthetic instructions', patientNote: 'Please review',
         requestedAt: '2090-01-02T10:00:00Z',
       }]);
+      if (path === '/doctor/medication-adherence') return of([{
+        id: 20, prescriptionId: 7, appointmentId: 12, patientId: 2,
+        medication: 'Synthetic medication', dosage: 'Synthetic dosage',
+        loggedAt: '2090-01-02T10:00:00Z', status: 'MISSED',
+      }]);
       return of([]);
     });
-    api.post.mockImplementation(() => {
-      requested = true;
+    api.post.mockImplementation((path: string) => {
+      if (path.includes('/refill-requests')) requested = true;
+      if (path.includes('/dose-events')) doseReported = true;
       return of({});
     });
     api.patch.mockReturnValue(of({}));
@@ -76,7 +89,25 @@ describe('medications page', () => {
 
     expect(api.post).toHaveBeenCalledWith('/patient/prescriptions/7/refill-requests', {});
     expect(root.textContent).toContain('Pending review');
-    expect(root.textContent).toContain('Refill requests do not create or renew a prescription');
+    expect(root.textContent).toContain('Dose entries are self-reported');
+  });
+
+  it('lets a patient report a dose and shows the updated self-reported history', async () => {
+    const fixture = TestBed.createComponent(MedicationsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+
+    Array.from(root.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'Log dose taken')?.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.post).toHaveBeenCalledWith('/patient/prescriptions/7/dose-events', { status: 'TAKEN' });
+    expect(root.textContent).toContain('Dose marked taken');
+    expect(root.textContent).toContain('Synthetic medication · Taken');
+    expect(root.textContent).toContain('do not provide reminders');
   });
 
   it('lets the assigned doctor approve a pending request', async () => {
@@ -97,5 +128,7 @@ describe('medications page', () => {
       status: 'APPROVED', note: '',
     });
     expect(root.textContent).toContain('Refill request approved.');
+    expect(root.textContent).toContain('Synthetic medication');
+    expect(root.textContent).toContain('Missed');
   });
 });
