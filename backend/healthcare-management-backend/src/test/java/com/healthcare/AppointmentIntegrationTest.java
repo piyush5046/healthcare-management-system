@@ -699,6 +699,7 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 "email", "lab-other-doctor@example.com", "password", "lab-other-doctor-password-123",
                 "name", "Other Lab Doctor", "specialization", "General")).andExpect(status().isCreated()))
                 .get("id").asLong();
+        long doctorUserId = users.findByEmail("lab-doctor@example.com").orElseThrow().getId();
         String doctor = login("lab-doctor@example.com", "lab-doctor-password-123");
         String otherDoctor = login("lab-other-doctor@example.com", "lab-other-doctor-password-123");
         allowAllWeek(doctor);
@@ -726,10 +727,14 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         assertTrue(created.get("result").isNull());
         long orderId = created.get("id").asLong();
         String resultPath = ordersPath + "/" + orderId + "/result";
+        String reviewPath = ordersPath + "/" + orderId + "/review";
+        String followUpPath = ordersPath + "/" + orderId + "/follow-up-requests";
 
         JsonNode pendingOrders = body(mvc.perform(get(ordersPath)
                 .header("Authorization", "Bearer " + patient)).andExpect(status().isOk()));
         assertTrue(pendingOrders.get(0).get("result").isNull());
+        send(put(reviewPath), patient, Map.of()).andExpect(status().isConflict());
+        send(post(followUpPath), patient, Map.of()).andExpect(status().isConflict());
         send(put(resultPath), patient, result).andExpect(status().isForbidden());
         send(put(resultPath), otherDoctor, result).andExpect(status().isNotFound());
         send(put(resultPath), doctor, Map.of("result", "  ")).andExpect(status().isBadRequest());
@@ -739,19 +744,64 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         send(put(resultPath), doctor, result).andExpect(status().isOk());
         assertEquals(1, reminderCount(patientId, appointmentId, Notification.Type.LAB_RESULT_AVAILABLE));
 
+        send(put(reviewPath), other, Map.of()).andExpect(status().isNotFound());
+        send(post(followUpPath), other, Map.of()).andExpect(status().isNotFound());
+        JsonNode review = body(send(put(reviewPath), patient, Map.of()).andExpect(status().isOk()));
+        assertTrue(review.get("reviewedAt").isTextual());
+        send(put(reviewPath), patient, Map.of()).andExpect(status().isOk())
+                .andExpect(jsonPath("$.reviewedAt").value(review.get("reviewedAt").asText()));
+        JsonNode followUp = body(send(post(followUpPath), patient,
+                Map.of("message", "Could you clarify this synthetic result?"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PENDING")));
+        long followUpId = followUp.get("id").asLong();
+        send(post(followUpPath), patient, Map.of()).andExpect(status().isConflict());
+        mvc.perform(get("/doctor/lab-result-follow-up-queue")
+                        .header("Authorization", "Bearer " + otherDoctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        JsonNode doctorQueue = body(mvc.perform(get("/doctor/lab-result-follow-up-queue")
+                .header("Authorization", "Bearer " + doctor)).andExpect(status().isOk()));
+        assertEquals(1, doctorQueue.size());
+        assertEquals(followUpId, doctorQueue.get(0).get("id").asLong());
+        assertEquals(patientId, doctorQueue.get(0).get("patientId").asLong());
+        String responsePath = "/doctor/lab-result-follow-up-requests/" + followUpId + "/respond";
+        send(put(responsePath), otherDoctor, Map.of("response", "Synthetic response"))
+                .andExpect(status().isNotFound());
+        send(put(responsePath), doctor, Map.of("response", "  ")).andExpect(status().isBadRequest());
+        send(put(responsePath), doctor, Map.of("response", "Please discuss this synthetic result at your visit."))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("RESPONDED"))
+                .andExpect(jsonPath("$.respondedAt").isNotEmpty());
+        send(put(responsePath), doctor, Map.of("response", "Duplicate response"))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/doctor/lab-result-follow-up-queue")
+                        .header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        assertEquals(1, reminderCount(doctorUserId, appointmentId,
+                Notification.Type.LAB_RESULT_FOLLOW_UP_REQUESTED));
+        assertEquals(1, reminderCount(patientId, appointmentId,
+                Notification.Type.LAB_RESULT_FOLLOW_UP_RESPONDED));
+        mvc.perform(get(ordersPath).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].patientReviewedAt").isNotEmpty())
+                .andExpect(jsonPath("$[0].followUpRequests[0].doctorResponse")
+                        .value("Please discuss this synthetic result at your visit."));
+
         Map<String, String> correctedResult = Map.of("result", "Corrected synthetic lab result");
         send(put(resultPath), doctor, correctedResult).andExpect(status().isOk());
         assertEquals(2, reminderCount(patientId, appointmentId, Notification.Type.LAB_RESULT_AVAILABLE));
         mvc.perform(get(ordersPath).header("Authorization", "Bearer " + patient))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].result").value("Corrected synthetic lab result"));
+                .andExpect(jsonPath("$[0].result").value("Corrected synthetic lab result"))
+                .andExpect(jsonPath("$[0].patientReviewedAt").isEmpty())
+                .andExpect(jsonPath("$[0].followUpRequests[0].status").value("RESPONDED"));
 
         List<AuditEvent> labAudit = auditEvents
                 .findByResourceTypeAndResourceIdOrderByIdAsc("APPOINTMENT", appointmentId).stream()
                 .filter(event -> event.getAction().equals("LAB_ORDER_CREATED")
                         || event.getAction().startsWith("LAB_RESULT_"))
                 .toList();
-        assertEquals(3, labAudit.size());
+        assertEquals(7, labAudit.size());
         JsonNode activity = body(mvc.perform(get("/appointments/" + appointmentId + "/activity")
                 .header("Authorization", "Bearer " + patient)).andExpect(status().isOk()));
         assertTrue(activity.toString().contains("LAB_ORDER_CREATED"));

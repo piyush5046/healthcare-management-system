@@ -433,6 +433,8 @@ describe('appointment rescheduling', () => {
       result: 'Synthetic result text',
       orderedAt: '2090-01-02T10:00:00Z',
       resultedAt: '2090-01-02T12:00:00Z',
+      patientReviewedAt: null,
+      followUpRequests: [],
     };
     api.get.mockImplementation((path: string) => {
       if (path === '/appointments') return of([completed]);
@@ -579,6 +581,8 @@ describe('appointment rescheduling', () => {
       result: null,
       orderedAt: '2090-01-02T10:00:00Z',
       resultedAt: null,
+      patientReviewedAt: null,
+      followUpRequests: [],
     };
     const publishedOrder = { ...createdOrder, result: 'Synthetic result', resultedAt: '2090-01-02T12:00:00Z' };
     let orders: LabOrder[] = [];
@@ -638,6 +642,66 @@ describe('appointment rescheduling', () => {
       result: 'Synthetic result',
     });
     expect(root.textContent).toContain('Synthetic result');
+  });
+
+  it('lets a patient mark a published result reviewed and request doctor follow-up', async () => {
+    const appointment = { ...original, status: 'CONFIRMED' };
+    const order: LabOrder = {
+      id: 8,
+      appointmentId: appointment.id,
+      testName: 'Synthetic panel',
+      instructions: null,
+      result: 'Synthetic result',
+      orderedAt: '2090-01-01T10:00:00Z',
+      resultedAt: '2090-01-02T10:00:00Z',
+      patientReviewedAt: null,
+      followUpRequests: [],
+    };
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([appointment]);
+      if (path === '/doctors') return of([]);
+      if (path === '/appointments/1/lab-orders') return of([order]);
+      return of([]);
+    });
+    api.put.mockReturnValue(of({ orderId: 8, reviewedAt: '2090-01-02T11:00:00Z' }));
+    api.post.mockReturnValue(of({
+      id: 17,
+      patientMessage: 'Please clarify this synthetic result.',
+      doctorResponse: null,
+      status: 'PENDING',
+      requestedAt: '2090-01-02T11:01:00Z',
+      respondedAt: null,
+    }));
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'View details')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Mark result reviewed')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(api.put).toHaveBeenCalledWith('/appointments/1/lab-orders/8/review', {});
+    expect(root.textContent).toContain('Lab result marked as reviewed.');
+    expect(root.textContent).toContain('Marked reviewed');
+
+    const question = root.querySelector<HTMLTextAreaElement>('textarea[placeholder="Ask your assigned doctor to follow up"]')!;
+    question.value = 'Please clarify this synthetic result.';
+    question.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    const followUpForm = Array.from(root.querySelectorAll('form'))
+      .find(form => form.textContent?.includes('Ask doctor to follow up'))!;
+    followUpForm.dispatchEvent(new Event('submit'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.post).toHaveBeenCalledWith('/appointments/1/lab-orders/8/follow-up-requests', {
+      message: 'Please clarify this synthetic result.',
+    });
+    expect(root.textContent).toContain('Follow-up requested');
   });
 
   it('lets the assigned doctor publish a completed visit summary', async () => {

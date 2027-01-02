@@ -34,6 +34,8 @@ public class LabOrder {
     private Instant orderedAt;
     @Column(name = "resulted_at")
     private Instant resultedAt;
+    @Column(name = "patient_reviewed_at")
+    private Instant patientReviewedAt;
 
     protected LabOrder() { }
 
@@ -51,6 +53,7 @@ public class LabOrder {
     public String getResult() { return result; }
     public Instant getOrderedAt() { return orderedAt; }
     public Instant getResultedAt() { return resultedAt; }
+    public Instant getPatientReviewedAt() { return patientReviewedAt; }
 
     public boolean hasResult() { return result != null; }
 
@@ -61,5 +64,14 @@ public class LabOrder {
     public void publishResult(String result) {
         this.result = result;
         this.resultedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        this.patientReviewedAt = null;
+    }
+
+    public boolean markReviewed() {
+        if (patientReviewedAt != null) {
+            return false;
+        }
+        patientReviewedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        return true;
     }
 }

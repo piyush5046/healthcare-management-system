@@ -7,8 +7,8 @@ appointments with patient pre-visit intake and rescheduling, confirmed-visit
 rescheduling requests,
 no-show tracking, recorded rescheduling history and an appointment activity
 timeline, synthetic notes, prescriptions and refill requests, lab orders/results
-and follow-up tasks,
-patient care overviews and doctor follow-up queues, manual demo invoices,
+with patient acknowledgments, clarification requests and assigned-doctor
+response queue, follow-up tasks, patient care overviews, manual demo invoices,
 configurable appointment reminders, patient waitlists with
 sequential timed offers, in-app notifications and selected audit events. An
 Angular frontend provides role-specific demo workflows. See

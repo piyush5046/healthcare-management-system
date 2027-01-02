@@ -13,6 +13,7 @@
         @if (account.role === 'DOCTOR') {
           <a routerLink="/availability" routerLinkActive="active"><span class="nav-icon">◷</span> Availability</a>
           <a routerLink="/doctor/reviews" routerLinkActive="active"><span class="nav-icon">★</span> Patient reviews</a>
+          <a routerLink="/doctor/lab-result-follow-ups" routerLinkActive="active"><span class="nav-icon">◇</span> Lab result questions</a>
           <a routerLink="/doctor/shared-medical-history" routerLinkActive="active"><span class="nav-icon">◉</span> Shared histories</a>
         }
         @if (account.role === 'PATIENT') {
