@@ -5,7 +5,7 @@ import { of, Subject, throwError } from 'rxjs';
 import { ApiService } from '../core/api.service';
 import { formatLocalSlot } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
-import { FollowUpTask, LabOrder } from '../core/models';
+import { FollowUpTask, LabOrder, PreventiveCareItem } from '../core/models';
 import { AppointmentsPage } from './appointments.page';
 
 describe('appointment rescheduling', () => {
@@ -707,6 +707,65 @@ describe('appointment rescheduling', () => {
     });
     expect(root.textContent).toContain('Demo Specialist');
     expect(root.textContent).toContain('Specialist referral created');
+  });
+
+  it('lets the assigned doctor record a clinician-entered preventive-care item', async () => {
+    auth.account.mockReturnValue({ id: 3, role: 'DOCTOR' });
+    const confirmed = { ...original, id: 38, status: 'CONFIRMED' };
+    const item: PreventiveCareItem = {
+      id: 14,
+      appointmentId: 38,
+      patientId: 2,
+      doctorName: 'Demo Doctor',
+      category: 'SCREENING',
+      title: 'Synthetic screening',
+      dueDate: '2090-02-01',
+      status: 'DUE',
+      createdAt: '2090-01-02T10:00:00Z',
+      updatedAt: '2090-01-02T10:00:00Z',
+    };
+    let items: PreventiveCareItem[] = [];
+    api.get.mockImplementation((path: string) => {
+      if (path === '/appointments') return of([confirmed]);
+      if (path === '/doctors') return of([{ id: 3, name: 'Demo Doctor', specialization: 'General', timezone: 'UTC' }]);
+      if (path === '/appointments/38/preventive-care') return of(items);
+      return of([]);
+    });
+    api.post.mockImplementation((path: string) => {
+      if (path === '/appointments/38/preventive-care') {
+        items = [item];
+        return of(item);
+      }
+      return of(null);
+    });
+    const fixture = TestBed.createComponent(AppointmentsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.trim() === 'View details')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const title = root.querySelector<HTMLInputElement>('input[name="preventiveCareTitle"]')!;
+    title.value = item.title;
+    title.dispatchEvent(new Event('input'));
+    const dueDate = root.querySelector<HTMLInputElement>('input[name="preventiveCareDueDate"]')!;
+    dueDate.value = item.dueDate;
+    dueDate.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    Array.from(root.querySelectorAll('form'))
+      .find(form => form.textContent?.includes('Add preventive-care item'))!.dispatchEvent(new Event('submit'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.post).toHaveBeenCalledWith('/appointments/38/preventive-care', {
+      category: 'SCREENING',
+      title: 'Synthetic screening',
+      dueDate: '2090-02-01',
+    });
+    expect(root.textContent).toContain('Synthetic screening');
+    expect(root.textContent).toContain('Preventive-care item added');
   });
 
   it('lets a patient mark a published result reviewed and request doctor follow-up', async () => {

@@ -19,6 +19,7 @@
         }
         @if (account.role === 'PATIENT') {
           <a routerLink="/profile" routerLinkActive="active"><span class="nav-icon">◉</span> My profile</a>
+          <a routerLink="/preventive-care" routerLinkActive="active"><span class="nav-icon">✓</span> Preventive care</a>
         }
         @if (account.role !== 'DOCTOR') {
           <a routerLink="/invoices" routerLinkActive="active"><span class="nav-icon">▤</span> Billing</a>

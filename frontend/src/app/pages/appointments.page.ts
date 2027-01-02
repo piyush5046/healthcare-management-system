@@ -7,7 +7,7 @@ import { firstValueFrom, forkJoin, of } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { dateInTimezone, formatLocalSlot, localDate, localSlots, localTimeZone } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
-import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorReview, FollowUpTask, FollowUpTaskStatus, LabOrder, LabResultFollowUpRequest, Note, PatientMedicalHistory, PreVisitIntake, Prescription, Referral, ReferralStatus, RescheduleHistory, RescheduleRequest, VisitSummary } from '../core/models';
+import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorReview, FollowUpTask, FollowUpTaskStatus, LabOrder, LabResultFollowUpRequest, Note, PatientMedicalHistory, PreVisitIntake, Prescription, PreventiveCareCategory, PreventiveCareItem, PreventiveCareStatus, Referral, ReferralStatus, RescheduleHistory, RescheduleRequest, VisitSummary } from '../core/models';
 
 @Component({
   imports: [CommonModule, FormsModule],
@@ -203,6 +203,28 @@ import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorRevi
             </form>
           }
         </div>
+        <div class="detail-section"><h3>Preventive care</h3>
+          <p class="form-help">Clinician-entered demo reminders only. Confirm screening and vaccination plans with your healthcare professional.</p>
+          @if (preventiveCareItems().length === 0) { <p class="muted">No preventive-care items have been recorded for this visit.</p> }
+          @for (item of preventiveCareItems(); track item.id) {
+            <div class="detail-item">
+              <strong>{{ item.title }}</strong>
+              <small>{{ preventiveCareCategoryLabel(item.category) }} · Due {{ item.dueDate | date:'longDate':'UTC' }} · {{ preventiveCareStatusLabel(item.status) }}</small>
+            </div>
+          }
+          @if (canCreatePreventiveCare(appointment)) {
+            <form #preventiveCareForm="ngForm" (ngSubmit)="createPreventiveCare(appointment)" class="form-stack">
+              <label>Category<select name="preventiveCareCategory" required [(ngModel)]="preventiveCareDraft.category">
+                <option value="SCREENING">Screening</option>
+                <option value="VACCINATION">Vaccination</option>
+                <option value="OTHER">Other</option>
+              </select></label>
+              <label>Screening or vaccination<input name="preventiveCareTitle" required maxlength="200" [(ngModel)]="preventiveCareDraft.title" placeholder="Clinician-entered item"></label>
+              <label>Due date<input name="preventiveCareDueDate" type="date" required [(ngModel)]="preventiveCareDraft.dueDate"></label>
+              <button class="button secondary" type="submit" [disabled]="preventiveCareForm.invalid || busy()">Add preventive-care item</button>
+            </form>
+          }
+        </div>
         <div class="detail-section"><h3>Lab tests and results</h3>
           <p class="form-help">Demo records only. Results are shared with the patient and assigned doctor.</p>
           @if (labOrders().length === 0) { <p class="muted">No lab tests have been ordered for this visit.</p> }
@@ -336,6 +358,7 @@ export class AppointmentsPage implements OnInit, OnDestroy {
   protected readonly preVisitIntake = signal<PreVisitIntake | null>(null);
   protected readonly prescriptions = signal<Prescription[]>([]);
   protected readonly referrals = signal<Referral[]>([]);
+  protected readonly preventiveCareItems = signal<PreventiveCareItem[]>([]);
   protected readonly labOrders = signal<LabOrder[]>([]);
   protected readonly followUpTasks = signal<FollowUpTask[]>([]);
   protected readonly visitSummary = signal<VisitSummary | null>(null);
@@ -378,6 +401,7 @@ export class AppointmentsPage implements OnInit, OnDestroy {
   protected note = '';
   protected prescription = { medication: '', dosage: '', instructions: '' };
   protected referralDraft = { receivingDoctorId: null as number | null, reason: '' };
+  protected preventiveCareDraft = { category: 'SCREENING' as PreventiveCareCategory, title: '', dueDate: '' };
   protected labOrderDraft = { testName: '', instructions: '' };
   protected labResultDrafts: Record<number, string> = {};
   protected labResultFollowUpMessages: Record<number, string> = {};
@@ -525,7 +549,9 @@ export class AppointmentsPage implements OnInit, OnDestroy {
     this.note = '';
     this.prescription = { medication: '', dosage: '', instructions: '' };
     this.referrals.set([]);
+    this.preventiveCareItems.set([]);
     this.referralDraft = { receivingDoctorId: null, reason: '' };
+    this.preventiveCareDraft = { category: 'SCREENING', title: '', dueDate: '' };
     this.labOrders.set([]);
     this.labOrderDraft = { testName: '', instructions: '' };
     this.labResultDrafts = {};
@@ -588,7 +614,9 @@ export class AppointmentsPage implements OnInit, OnDestroy {
     this.prescription = { medication: '', dosage: '', instructions: '' };
     this.followUpTasks.set([]);
     this.referrals.set([]);
+    this.preventiveCareItems.set([]);
     this.referralDraft = { receivingDoctorId: null, reason: '' };
+    this.preventiveCareDraft = { category: 'SCREENING', title: '', dueDate: '' };
     this.followUpTaskDraft = { title: '', description: '', dueDate: '' };
     this.visitSummary.set(null);
     this.visitSummaryText = '';
@@ -611,6 +639,7 @@ export class AppointmentsPage implements OnInit, OnDestroy {
         followUpTasks: this.api.get<FollowUpTask[]>(`/appointments/${appointment.id}/follow-up-tasks`),
         preVisitIntake: this.api.get<PreVisitIntake | null>(`/appointments/${appointment.id}/pre-visit-intake`),
         referrals: this.api.get<Referral[]>(`/appointments/${appointment.id}/referrals`),
+        preventiveCareItems: this.api.get<PreventiveCareItem[]>(`/appointments/${appointment.id}/preventive-care`),
         visitSummary: appointment.status === 'COMPLETED'
           ? this.api.get<VisitSummary | null>(`/appointments/${appointment.id}/visit-summary`) : of(null),
       }));
@@ -618,6 +647,7 @@ export class AppointmentsPage implements OnInit, OnDestroy {
         this.notes.set(data.notes);
         this.prescriptions.set(data.prescriptions);
         this.referrals.set(data.referrals);
+        this.preventiveCareItems.set(data.preventiveCareItems);
         this.labOrders.set(data.labOrders);
         this.followUpTasks.set(data.followUpTasks);
         this.preVisitIntake.set(data.preVisitIntake);
@@ -670,6 +700,34 @@ export class AppointmentsPage implements OnInit, OnDestroy {
       ));
       await this.open(appointment);
       this.success.set('Specialist referral created and sent to the receiving doctor.');
+    } catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
+  }
+  protected canCreatePreventiveCare(appointment: Appointment): boolean {
+    return this.auth.account()?.role === 'DOCTOR'
+      && (appointment.status === 'CONFIRMED' || appointment.status === 'IN_PROGRESS'
+        || appointment.status === 'COMPLETED');
+  }
+  protected preventiveCareCategoryLabel(category: PreventiveCareCategory): string {
+    return category === 'SCREENING' ? 'Screening'
+      : category === 'VACCINATION' ? 'Vaccination' : 'Other';
+  }
+  protected preventiveCareStatusLabel(status: PreventiveCareStatus): string {
+    return status === 'DUE' ? 'Due'
+      : status === 'SCHEDULED' ? 'Scheduled'
+        : status === 'COMPLETED' ? 'Completed' : 'Declined';
+  }
+  protected async createPreventiveCare(appointment: Appointment): Promise<void> {
+    if (this.busy()) return;
+    this.busy.set(true);
+    this.error.set('');
+    this.success.set('');
+    try {
+      await firstValueFrom(this.api.post<PreventiveCareItem>(
+        `/appointments/${appointment.id}/preventive-care`, this.preventiveCareDraft,
+      ));
+      await this.open(appointment);
+      this.success.set('Preventive-care item added. The patient has been notified.');
     } catch (error: unknown) { this.error.set(errorMessage(error)); }
     finally { this.busy.set(false); }
   }

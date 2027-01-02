@@ -914,6 +914,87 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
+    void preventiveCareItemsAreClinicianEnteredAndPatientTracked() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("preventive-patient@example.com");
+        register("preventive-other-patient@example.com");
+        String patient = login("preventive-patient@example.com", "patient-password-123");
+        String otherPatient = login("preventive-other-patient@example.com", "patient-password-123");
+        long patientId = users.findByEmail("preventive-patient@example.com").orElseThrow().getId();
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "preventive-doctor@example.com", "password", "preventive-doctor-password-123",
+                "name", "Preventive Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        long otherDoctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "preventive-other-doctor@example.com", "password", "other-doctor-password-123",
+                "name", "Other Preventive Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("preventive-doctor@example.com", "preventive-doctor-password-123");
+        String otherDoctor = login("preventive-other-doctor@example.com", "other-doctor-password-123");
+        long doctorUserId = users.findByEmail("preventive-doctor@example.com").orElseThrow().getId();
+        allowAllWeek(doctor);
+        allowAllWeek(otherDoctor);
+
+        Instant startsAt = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        long appointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        String itemsPath = "/appointments/" + appointmentId + "/preventive-care";
+        Map<String, Object> request = Map.of("category", "SCREENING", "title", "Synthetic screening",
+                "dueDate", LocalDate.now(ZoneOffset.UTC).plusDays(30).toString());
+
+        send(post(itemsPath), patient, request).andExpect(status().isForbidden());
+        send(post(itemsPath), doctor, request).andExpect(status().isConflict());
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        send(post(itemsPath), doctor, Map.of("category", "SCREENING", "title", "Past screening",
+                "dueDate", LocalDate.now(ZoneOffset.UTC).minusDays(1).toString()))
+                .andExpect(status().isBadRequest());
+        send(post(itemsPath), doctor, Map.of("category", "INVALID", "title", "Invalid category",
+                "dueDate", request.get("dueDate"))).andExpect(status().isBadRequest());
+        send(post(itemsPath), doctor, Map.of("category", "SCREENING", "title", "  ",
+                "dueDate", request.get("dueDate"))).andExpect(status().isBadRequest());
+
+        JsonNode created = body(send(post(itemsPath), doctor, request)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.category").value("SCREENING"))
+                .andExpect(jsonPath("$.status").value("DUE"))
+                .andExpect(jsonPath("$.doctorName").value("Preventive Doctor")));
+        long itemId = created.get("id").asLong();
+
+        mvc.perform(get(itemsPath).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].title").value("Synthetic screening"));
+        mvc.perform(get(itemsPath).header("Authorization", "Bearer " + otherDoctor))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/patient/preventive-care").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(get("/patient/preventive-care").header("Authorization", "Bearer " + otherPatient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/patient/preventive-care").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isForbidden());
+
+        String statusPath = "/patient/preventive-care/" + itemId + "/status";
+        send(patch(statusPath), otherPatient, Map.of("status", "SCHEDULED")).andExpect(status().isNotFound());
+        send(patch(statusPath), doctor, Map.of("status", "SCHEDULED")).andExpect(status().isForbidden());
+        send(patch(statusPath), patient, Map.of("status", "DUE")).andExpect(status().isConflict());
+        send(patch(statusPath), patient, Map.of("status", "SCHEDULED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SCHEDULED"));
+        send(patch(statusPath), patient, Map.of("status", "COMPLETED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
+        send(patch(statusPath), patient, Map.of("status", "DECLINED")).andExpect(status().isConflict());
+
+        assertEquals(1, reminderCount(patientId, appointmentId, Notification.Type.PREVENTIVE_CARE_ADDED));
+        assertEquals(2, reminderCount(doctorUserId, appointmentId,
+                Notification.Type.PREVENTIVE_CARE_STATUS_CHANGED));
+        List<AuditEvent> itemAudit = auditEvents
+                .findByResourceTypeAndResourceIdOrderByIdAsc("PREVENTIVE_CARE_ITEM", itemId);
+        assertTrue(itemAudit.stream().anyMatch(event -> event.getAction().equals("PREVENTIVE_CARE_ADDED")));
+        assertEquals(2, itemAudit.stream()
+                .filter(event -> event.getAction().equals("PREVENTIVE_CARE_STATUS_CHANGED")).count());
+        assertFalse(itemAudit.toString().contains("Synthetic screening"));
+    }
+
+    @Test
     void completedVisitsHavePatientSummariesAuditedEditsAndOneFollowUpReminder() throws Exception {
         String admin = login("admin@example.com", "admin-password-123");
         register("summary-patient@example.com");

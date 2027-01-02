@@ -32,6 +32,9 @@ incorrect.
   with an assigned-doctor response queue, patient notifications and audited actions.
 - Appointment-linked specialist referrals with patient status tracking, receiving
   doctor queues, transition notifications and audited updates.
+- Clinician-entered preventive-care items for screenings and vaccinations, with
+  due dates, patient status tracking, notifications and audited updates. The app
+  does not generate medical recommendations.
 - Doctor-authored follow-up tasks for completed visits, with due-date reminders;
   patients can mark them complete or request help, and doctors can reopen them.
 - Patient medication list with synthetic prescription refill requests; the
@@ -100,9 +103,9 @@ mvn spring-boot:run
 Flyway records baseline version 0, creates any missing demo tables and
 upgrades the legacy notification enum without deleting rows, then adds
 appointment reminders, waitlists and timed waitlist offers, lab-result
-acknowledgments and follow-up requests, and specialist referrals. Remove the
-environment variable after the upgrade. A nonempty database without Flyway
-history is otherwise rejected. Do not baseline an unrelated or modified
+acknowledgments and follow-up requests, specialist referrals, and preventive-care
+tracking. Remove the environment variable after the upgrade. A nonempty database
+without Flyway history is otherwise rejected. Do not baseline an unrelated or modified
 schema: `CREATE TABLE IF NOT EXISTS` does not verify its existing constraints
 or indexes, and Hibernate validation is not a complete schema audit. An
 unsupported notification column stops migration and requires manual review.

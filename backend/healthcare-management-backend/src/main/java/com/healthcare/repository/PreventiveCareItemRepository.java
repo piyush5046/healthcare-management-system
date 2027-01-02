@@ -1,0 +1,21 @@
+package com.healthcare.repository;
+
+import com.healthcare.entity.PreventiveCareItem;
+import jakarta.persistence.LockModeType;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+public interface PreventiveCareItemRepository extends JpaRepository<PreventiveCareItem, Long> {
+    List<PreventiveCareItem> findByAppointmentIdOrderByDueDateAscIdAsc(Long appointmentId);
+
+    List<PreventiveCareItem> findByAppointmentPatientIdOrderByDueDateAscIdAsc(Long patientId, Pageable pageable);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select item from PreventiveCareItem item where item.id = :id")
+    Optional<PreventiveCareItem> findByIdForUpdate(@Param("id") Long id);
+}
