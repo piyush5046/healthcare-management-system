@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { AuthService } from '../core/auth.service';
@@ -9,6 +9,23 @@ import { errorMessage } from '../core/api.service';
   template: `
     <div class="page-heading"><div><div class="eyebrow">YOUR ACCOUNT</div><h1>Account security</h1><p>Change your password and sign out other active sessions.</p></div></div>
     @if (error()) { <div class="notice error" role="alert">{{ error() }}</div> }
+    @if (auth.account()?.role === 'DOCTOR') {
+      <section class="card narrow-card">
+        <div class="eyebrow">EMAIL OWNERSHIP</div><h2>Doctor email verification</h2>
+        <p>Verify your account email before opening patient FHIR shares. Email verification does not verify licensure.</p>
+        @if (verificationLoading()) { <p>Checking verification status…</p> }
+        @else if (verificationError()) { <p class="notice error" role="alert">{{ verificationError() }}</p> }
+        @else if (auth.account()?.emailVerified) { <p class="notice success">Your account email is verified.</p> }
+        @else { <p class="notice warning">Your account email has not been verified.</p> }
+        @if (verificationMessage()) { <p class="notice success" role="status">{{ verificationMessage() }}</p> }
+        <button class="button subtle" type="button" (click)="requestVerification()" [disabled]="verificationBusy()">
+          Send verification email
+        </button>
+        <button class="button subtle" type="button" (click)="refreshVerification()" [disabled]="verificationLoading()">
+          Refresh verification status
+        </button>
+      </section>
+    }
     <section class="card narrow-card">
       <div class="eyebrow">PASSWORD</div><h2>Change password</h2>
       <p class="muted">Changing your password signs out every active session, including this one.</p>
@@ -23,14 +40,50 @@ import { errorMessage } from '../core/api.service';
     </section>
   `,
 })
-export class AccountSecurityPage {
-  private readonly auth = inject(AuthService);
+export class AccountSecurityPage implements OnInit {
+  protected readonly auth = inject(AuthService);
   private readonly router = inject(Router);
   protected readonly busy = signal(false);
   protected readonly error = signal('');
+  protected readonly verificationBusy = signal(false);
+  protected readonly verificationLoading = signal(false);
+  protected readonly verificationError = signal('');
+  protected readonly verificationMessage = signal('');
   protected currentPassword = '';
   protected newPassword = '';
   protected confirmPassword = '';
+
+  ngOnInit(): void {
+    if (this.auth.account()?.role === 'DOCTOR') void this.refreshVerification();
+  }
+
+  protected async refreshVerification(): Promise<void> {
+    this.verificationLoading.set(true);
+    this.verificationError.set('');
+    try {
+      await this.auth.reloadAccount();
+    } catch (error: unknown) {
+      this.verificationError.set(errorMessage(error));
+    } finally {
+      this.verificationLoading.set(false);
+    }
+  }
+
+  protected async requestVerification(): Promise<void> {
+    const account = this.auth.account();
+    if (!account || account.role !== 'DOCTOR') return;
+    this.verificationBusy.set(true);
+    this.verificationError.set('');
+    this.verificationMessage.set('');
+    try {
+      await this.auth.requestEmailVerification(account.email);
+      this.verificationMessage.set('If your account is unverified, verification instructions will be sent.');
+    } catch (error: unknown) {
+      this.verificationError.set(errorMessage(error));
+    } finally {
+      this.verificationBusy.set(false);
+    }
+  }
 
   protected async changePassword(): Promise<void> {
     this.error.set('');

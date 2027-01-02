@@ -89,9 +89,9 @@ public class AuthController {
 
     public record PasswordResetResponse(String message) { }
 
-    public record AccountResponse(Long id, String email, String role) {
+    public record AccountResponse(Long id, String email, String role, boolean emailVerified) {
         static AccountResponse from(UserAccount user) {
-            return new AccountResponse(user.getId(), user.getEmail(), user.getRole());
+            return new AccountResponse(user.getId(), user.getEmail(), user.getRole(), user.isEmailVerified());
         }
     }
 
@@ -117,7 +117,7 @@ public class AuthController {
         AccountService.validatePassword(credentials.password());
         UserAccount user = users.findByEmail(AccountService.normalize(credentials.email()))
                 .filter(account -> passwords.matches(credentials.password(), account.getPasswordHash()))
-                .filter(UserAccount::isEmailVerified)
+                .filter(account -> UserAccount.Role.DOCTOR.name().equals(account.getRole()) || account.isEmailVerified())
                 .orElse(null);
         if (user == null) {
             authRateLimits.recordFailedLogin(credentials.email());

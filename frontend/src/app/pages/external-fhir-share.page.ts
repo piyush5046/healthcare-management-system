@@ -3,6 +3,7 @@ import { HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
+import { AuthService } from '../core/auth.service';
 import { FhirBundle } from '../core/models';
 
 @Component({
@@ -16,6 +17,16 @@ import { FhirBundle } from '../core/models';
           selected by the patient. This account check does not verify professional licensure. Do not use real patient data.</p>
         @if (loading()) { <div class="loading">Opening secure share…</div> }
         @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
+        @if (verificationHelp() && auth.account()?.role === 'DOCTOR') {
+          <p>Verify your account email if you have not already done so, then try again. The email must match
+            the recipient address chosen by the patient.</p>
+          @if (verificationMessage()) { <p class="notice success" role="status">{{ verificationMessage() }}</p> }
+          @if (verificationError()) { <p class="notice error" role="alert">{{ verificationError() }}</p> }
+          <button class="button subtle" type="button" (click)="requestVerification()" [disabled]="verificationBusy()">
+            Send verification email
+          </button>
+          <button class="button subtle" type="button" (click)="retry()" [disabled]="loading()">Try again</button>
+        }
         @if (bundle(); as sharedBundle) {
           <p>{{ sharedBundle.entry.length }} FHIR resources are available in this share.</p>
           <button class="button primary" type="button" (click)="download()">Download FHIR R4 JSON</button>
@@ -26,9 +37,14 @@ import { FhirBundle } from '../core/models';
 })
 export class ExternalFhirSharePage implements OnInit {
   private readonly api = inject(ApiService);
+  protected readonly auth = inject(AuthService);
   protected readonly loading = signal(true);
   protected readonly error = signal('');
   protected readonly bundle = signal<FhirBundle | null>(null);
+  protected readonly verificationHelp = signal(false);
+  protected readonly verificationBusy = signal(false);
+  protected readonly verificationMessage = signal('');
+  protected readonly verificationError = signal('');
   private shareToken: string | null = null;
 
   ngOnInit(): void {
@@ -47,7 +63,9 @@ export class ExternalFhirSharePage implements OnInit {
   }
 
   private async openShare(token: string): Promise<void> {
+    this.loading.set(true);
     this.error.set('');
+    this.verificationHelp.set(false);
     try {
       const bundle = await firstValueFrom(this.api.post<FhirBundle>(
         '/external/fhir-shares/access',
@@ -57,12 +75,34 @@ export class ExternalFhirSharePage implements OnInit {
       this.bundle.set(bundle);
       this.clearShareTokenFromHistory();
     } catch (error: unknown) {
-      this.error.set(error instanceof HttpErrorResponse && error.status === 403
+      const forbidden = error instanceof HttpErrorResponse && error.status === 403;
+      this.verificationHelp.set(forbidden);
+      this.error.set(forbidden
         ? 'This share is restricted to the email-verified doctor account selected by the patient.'
         : errorMessage(error));
     } finally {
       this.loading.set(false);
     }
+  }
+
+  protected async requestVerification(): Promise<void> {
+    const account = this.auth.account();
+    if (!account || account.role !== 'DOCTOR') return;
+    this.verificationBusy.set(true);
+    this.verificationMessage.set('');
+    this.verificationError.set('');
+    try {
+      await this.auth.requestEmailVerification(account.email);
+      this.verificationMessage.set('If your account is unverified, verification instructions will be sent.');
+    } catch (error: unknown) {
+      this.verificationError.set(errorMessage(error));
+    } finally {
+      this.verificationBusy.set(false);
+    }
+  }
+
+  protected retry(): void {
+    if (this.shareToken) void this.openShare(this.shareToken);
   }
 
   private clearShareTokenFromHistory(): void {

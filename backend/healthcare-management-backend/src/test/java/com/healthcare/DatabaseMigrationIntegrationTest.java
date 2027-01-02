@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.List;
+import java.sql.DriverManager;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
@@ -14,6 +15,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
 
 @SpringBootTest
 @TestPropertySource(properties = {
@@ -30,13 +33,40 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
     @Autowired(required = false) Flyway flyway;
 
     @Test
+    void doctorReverificationMigrationPreservesOtherAccountStatuses() throws Exception {
+        try (var connection = DriverManager.getConnection("jdbc:h2:mem:doctor_reverification;MODE=MySQL")) {
+            try (var statement = connection.createStatement()) {
+                statement.execute("CREATE TABLE user_accounts (id INT PRIMARY KEY, role VARCHAR(20), email_verified BOOLEAN)");
+                statement.execute("INSERT INTO user_accounts VALUES " +
+                        "(1,'DOCTOR',TRUE),(2,'DOCTOR',FALSE),(3,'PATIENT',TRUE),(4,'PATIENT',FALSE),(5,'ADMIN',TRUE)");
+            }
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource(
+                    "db/migration/V37__reverify_doctor_email.sql"));
+            try (var statement = connection.createStatement();
+                 var result = statement.executeQuery("SELECT email_verified FROM user_accounts ORDER BY id")) {
+                for (boolean expected : List.of(false, false, true, false, true)) {
+                    org.junit.jupiter.api.Assertions.assertTrue(result.next());
+                    assertEquals(expected, result.getBoolean(1));
+                }
+                org.junit.jupiter.api.Assertions.assertFalse(result.next());
+            }
+        }
+    }
+
+    @Test
     void upgradesLegacySchemaWithoutLosingData() {
         Assumptions.assumeTrue(System.getenv("HEALTHCARE_MYSQL_TEST_URL") != null);
-        assertEquals(36, flyway.info().applied().length);
+        assertEquals(37, flyway.info().applied().length);
 
         jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (1,'patient@example.test','demo','PATIENT')");
         jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (2,'doctor@example.test','demo','DOCTOR')");
+        jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (3,'admin@example.test','demo','ADMIN')");
         jdbc.update("INSERT INTO doctors (id,name,specialization,user_id) VALUES (1,'Demo Doctor','General',2)");
+        jdbc.update("DELETE FROM flyway_schema_history WHERE version='37'");
+        assertEquals(1, flyway.migrate().migrationsExecuted);
+        assertEquals(Boolean.FALSE, jdbc.queryForObject("SELECT email_verified FROM user_accounts WHERE id=2", Boolean.class));
+        assertEquals(Boolean.TRUE, jdbc.queryForObject("SELECT email_verified FROM user_accounts WHERE id=1", Boolean.class));
+        assertEquals(Boolean.TRUE, jdbc.queryForObject("SELECT email_verified FROM user_accounts WHERE id=3", Boolean.class));
         for (String status : List.of("WAITING", "NOTIFIED", "OFFERED", "BOOKED", "EXPIRED", "CLOSED", "WITHDRAWN")) {
             jdbc.update("INSERT INTO appointment_waitlist (patient_id,doctor_id,starts_at,status,created_at) " +
                     "VALUES (1,1,'2030-01-01 09:00:00',?,NOW())", status);
@@ -83,7 +113,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
                 "DROP COLUMN reminder_email_24_hours, DROP COLUMN reminder_in_app_1_hour, " +
                 "DROP COLUMN reminder_email_1_hour");
         jdbc.update("DELETE FROM flyway_schema_history WHERE version IN " +
-                "('5','6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36')");
+                "('5','6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37')");
         jdbc.execute("ALTER TABLE appointments DROP INDEX idx_appointment_waiting_room, " +
                 "DROP COLUMN checked_in_at");
         jdbc.execute("DROP TABLE pre_visit_intakes");
@@ -111,7 +141,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
         jdbc.execute("ALTER TABLE appointments MODIFY COLUMN status " +
                 "ENUM('SCHEDULED','CONFIRMED','COMPLETED','CANCELLED') NOT NULL");
         assertNotificationRejected("APPOINTMENT_REMINDER_24_HOURS");
-        assertEquals(32, flyway.migrate().migrationsExecuted);
+        assertEquals(33, flyway.migrate().migrationsExecuted);
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables " +
                 "WHERE table_schema=DATABASE() AND table_name='doctor_reviews'", Integer.class));
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns " +
@@ -187,6 +217,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
                 Integer.class));
         assertEquals(0L, jdbc.queryForObject("SELECT token_version FROM user_accounts WHERE id=1", Long.class));
         assertEquals(Boolean.TRUE, jdbc.queryForObject("SELECT email_verified FROM user_accounts WHERE id=1", Boolean.class));
+        assertEquals(Boolean.FALSE, jdbc.queryForObject("SELECT email_verified FROM user_accounts WHERE id=2", Boolean.class));
         assertEquals("CONFIRMED", jdbc.queryForObject("SELECT status FROM appointments WHERE id=1", String.class));
         jdbc.update("UPDATE appointments SET status='NO_SHOW' WHERE id=1");
         assertEquals("NO_SHOW", jdbc.queryForObject("SELECT status FROM appointments WHERE id=1", String.class));
@@ -244,7 +275,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
 
         Flyway upgrade = Flyway.configure().dataSource(dataSource).baselineVersion("0")
                 .baselineOnMigrate(true).load();
-        assertEquals(36, upgrade.migrate().migrationsExecuted);
+        assertEquals(37, upgrade.migrate().migrationsExecuted);
         assertEquals(0, upgrade.migrate().migrationsExecuted);
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables " +
                 "WHERE table_schema=DATABASE() AND table_name='lab_orders'", Integer.class));

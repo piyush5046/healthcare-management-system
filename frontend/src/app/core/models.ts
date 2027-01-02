@@ -1,7 +1,7 @@
 export type Role = 'PATIENT' | 'DOCTOR' | 'ADMIN';
 export type AppointmentStatus = 'SCHEDULED' | 'CONFIRMED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
 
-export interface Account { id: number; email: string; role: Role }
+export interface Account { id: number; email: string; role: Role; emailVerified: boolean }
 export interface Credentials { email: string; password: string }
 export interface TokenResponse { accessToken: string; tokenType: string; expiresIn: number }
 export interface Doctor {

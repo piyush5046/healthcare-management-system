@@ -105,6 +105,11 @@ export class AuthService {
     await firstValueFrom(this.http.post<void>('/api/auth/email-verification-requests', { email }));
   }
 
+  async reloadAccount(): Promise<void> {
+    const account = await firstValueFrom(this.http.get<Account>('/api/auth/me'));
+    if (this.account()?.id === account.id) this.account.set(account);
+  }
+
   async verifyEmail(token: string): Promise<void> {
     await firstValueFrom(this.http.post<void>('/api/auth/email-verifications', { token }));
   }
