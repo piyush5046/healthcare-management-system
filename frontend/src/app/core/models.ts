@@ -249,6 +249,22 @@ export interface MedicationDoseEvent {
   reviewedAt: string | null;
   reviewNote: string | null;
 }
+export type MedicationReconciliationPatientStatus = 'TAKING' | 'STOPPED' | 'UNSURE';
+export type MedicationReconciliationDecision = 'CONFIRMED_CURRENT' | 'CONFIRMED_STOPPED' | 'FOLLOW_UP_REQUIRED';
+export interface MedicationReconciliationEvent {
+  id: number;
+  prescriptionId: number;
+  appointmentId: number;
+  patientId: number;
+  medication: string;
+  dosage: string;
+  patientStatus: MedicationReconciliationPatientStatus;
+  patientNote: string | null;
+  reportedAt: string;
+  clinicianDecision: MedicationReconciliationDecision | null;
+  clinicianNote: string | null;
+  reviewedAt: string | null;
+}
 export interface DoctorRefillRequest {
   id: number;
   prescriptionId: number;
