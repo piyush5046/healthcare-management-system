@@ -119,6 +119,40 @@ describe('patient health timeline page', () => {
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:health-timeline');
   });
 
+  it('downloads the audited FHIR R4 collection as JSON', async () => {
+    api.post.mockReturnValue(of({
+      resourceType: 'Bundle',
+      id: 'bundle-id',
+      type: 'collection',
+      timestamp: '2025-02-10T12:00:00Z',
+      entry: [],
+    }));
+    const exportedBlob: { value: Blob | null } = { value: null };
+    const createObjectURL = vi.fn((blob: Blob) => {
+      exportedBlob.value = blob;
+      return 'blob:fhir-timeline';
+    });
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createObjectURL });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revokeObjectURL });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    const fixture = TestBed.createComponent(PatientTimelinePage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    Array.from(root.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.trim() === 'Download all as FHIR R4')!.click();
+    await fixture.whenStable();
+
+    expect(api.post).toHaveBeenCalledWith('/patient/timeline/export/fhir', {});
+    expect(exportedBlob.value).not.toBeNull();
+    expect(exportedBlob.value!.type).toBe('application/fhir+json;charset=utf-8');
+    expect(JSON.parse(await exportedBlob.value!.text()).resourceType).toBe('Bundle');
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:fhir-timeline');
+  });
+
   it('audits before opening the print dialog and clears print mode afterward', async () => {
     const print = vi.fn();
     vi.stubGlobal('print', print);

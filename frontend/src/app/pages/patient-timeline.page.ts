@@ -5,7 +5,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { AuthService } from '../core/auth.service';
-import { PatientTimelineEntry, TimelineCategory } from '../core/models';
+import { FhirBundle, PatientTimelineEntry, TimelineCategory } from '../core/models';
 
 type TimelineFilter = 'ALL' | TimelineCategory;
 
@@ -22,6 +22,7 @@ type TimelineFilter = 'ALL' | TimelineCategory;
       @if (auth.account()?.role === 'PATIENT') {
         <button class="button secondary" type="button" (click)="exportCsv()" [disabled]="loading() || filteredEntries().length === 0 || invalidDateRange()">Download CSV</button>
         <button class="button secondary" type="button" (click)="printSummary()" [disabled]="loading() || filteredEntries().length === 0 || invalidDateRange()">Print / Save PDF</button>
+        <button class="button secondary" type="button" (click)="exportFhir()" [disabled]="loading() || entries().length === 0">Download all as FHIR R4</button>
       }
       <button class="button secondary" type="button" (click)="load()" [disabled]="loading()">Refresh</button>
     </div></div>
@@ -180,6 +181,31 @@ export class PatientTimelinePage implements OnInit {
     } catch (error: unknown) {
       document.body.classList.remove('printing-health-timeline');
       this.error.set(errorMessage(error));
+    }
+  }
+
+  protected async exportFhir(): Promise<void> {
+    let objectUrl: string | null = null;
+    this.error.set('');
+    try {
+      const bundle = await firstValueFrom(this.api.post<FhirBundle>('/patient/timeline/export/fhir', {}));
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], {
+        type: 'application/fhir+json;charset=utf-8',
+      });
+      objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = `health-timeline-fhir-r4-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.append(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+      }
+    } catch (error: unknown) {
+      this.error.set(errorMessage(error));
+    } finally {
+      if (objectUrl !== null) URL.revokeObjectURL(objectUrl);
     }
   }
 
