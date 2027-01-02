@@ -1728,6 +1728,104 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
+    void healthTimelineAggregatesHistoryAndRequiresPatientGrantedDoctorAccess() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("timeline-patient@example.com");
+        register("timeline-other-patient@example.com");
+        String patient = login("timeline-patient@example.com", "patient-password-123");
+        String otherPatient = login("timeline-other-patient@example.com", "patient-password-123");
+        long patientId = users.findByEmail("timeline-patient@example.com").orElseThrow().getId();
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "timeline-doctor@example.com", "password", "timeline-doctor-password-123",
+                "name", "Timeline Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        long otherDoctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "timeline-other-doctor@example.com", "password", "timeline-other-doctor-password-123",
+                "name", "Other Timeline Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String doctor = login("timeline-doctor@example.com", "timeline-doctor-password-123");
+        String otherDoctor = login("timeline-other-doctor@example.com", "timeline-other-doctor-password-123");
+        allowAllWeek(doctor);
+
+        Instant startsAt = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 4) * 1800);
+        long appointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        send(post("/appointments/" + appointmentId + "/preventive-care"), doctor, Map.of(
+                "category", "SCREENING", "title", "Synthetic timeline screening",
+                "dueDate", LocalDate.now(ZoneOffset.UTC).plusDays(20).toString()))
+                .andExpect(status().isCreated());
+
+        long labOrderId = body(send(post("/appointments/" + appointmentId + "/lab-orders"), doctor,
+                Map.of("testName", "Synthetic timeline panel")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(put("/appointments/" + appointmentId + "/lab-orders/" + labOrderId + "/result"), doctor,
+                Map.of("result", "Synthetic timeline result")).andExpect(status().isOk());
+        send(post("/appointments/" + appointmentId + "/referrals"), doctor, Map.of(
+                "receivingDoctorId", otherDoctorId, "reason", "Synthetic timeline referral"))
+                .andExpect(status().isCreated());
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "COMPLETED"))
+                .andExpect(status().isOk());
+        send(put("/appointments/" + appointmentId + "/visit-summary"), doctor, Map.of(
+                "summary", "Synthetic timeline summary", "followUpInstructions", "Synthetic next step"))
+                .andExpect(status().isOk());
+        long prescriptionId = body(send(post("/appointments/" + appointmentId + "/prescriptions"), doctor, Map.of(
+                "medication", "Synthetic timeline medication", "dosage", "Synthetic dosage",
+                "instructions", "Synthetic instructions")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(post("/patient/prescriptions/" + prescriptionId + "/reconciliation-events"), patient,
+                Map.of("status", "TAKING", "note", "Synthetic timeline medication report"))
+                .andExpect(status().isCreated());
+        long taskId = body(send(post("/appointments/" + appointmentId + "/follow-up-tasks"), doctor, Map.of(
+                "title", "Synthetic timeline task",
+                "dueDate", LocalDate.now(ZoneOffset.UTC).plusDays(5).toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+
+        JsonNode timeline = body(mvc.perform(get("/patient/timeline")
+                .header("Authorization", "Bearer " + patient)).andExpect(status().isOk()));
+        List<String> categories = new java.util.ArrayList<>();
+        Instant previous = null;
+        for (JsonNode entry : timeline) {
+            categories.add(entry.path("category").asText());
+            Instant occurredAt = Instant.parse(entry.path("occurredAt").asText());
+            if (previous != null) assertFalse(previous.isBefore(occurredAt));
+            previous = occurredAt;
+            assertEquals(appointmentId, entry.path("appointmentId").asLong());
+        }
+        assertTrue(categories.containsAll(List.of("APPOINTMENT", "VISIT_SUMMARY", "LAB_RESULT",
+                "MEDICATION_RECONCILIATION", "REFERRAL", "PREVENTIVE_CARE", "FOLLOW_UP_TASK")));
+        assertEquals(0, body(mvc.perform(get("/patient/timeline")
+                .header("Authorization", "Bearer " + otherPatient)).andExpect(status().isOk())).size());
+        mvc.perform(get("/patient/timeline").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isForbidden());
+
+        String sharedTimelinePath = "/patient/timeline/shared/" + patientId;
+        mvc.perform(get(sharedTimelinePath).header("Authorization", "Bearer " + otherDoctor))
+                .andExpect(status().isNotFound());
+        long grantId = body(send(post("/patients/me/medical-history/access-grants"), patient,
+                Map.of("doctorId", doctorId, "durationDays", 30)).andExpect(status().isCreated()))
+                .get("id").asLong();
+        JsonNode sharedTimeline = body(mvc.perform(get(sharedTimelinePath)
+                .header("Authorization", "Bearer " + doctor)).andExpect(status().isOk()));
+        assertEquals(timeline.size(), sharedTimeline.size());
+        assertEquals(0, body(mvc.perform(get("/patient/timeline/shared/" + users
+                .findByEmail("timeline-other-patient@example.com").orElseThrow().getId())
+                .header("Authorization", "Bearer " + doctor)).andExpect(status().isNotFound())).size());
+        assertTrue(auditEvents.findByResourceTypeAndResourceIdOrderByIdAsc(
+                        "PATIENT_HEALTH_TIMELINE", patientId).stream()
+                .anyMatch(event -> event.getActorId().equals(users.findByEmail("timeline-doctor@example.com")
+                        .orElseThrow().getId())
+                        && event.getAction().equals("SHARED_PATIENT_HEALTH_TIMELINE_READ")));
+        mvc.perform(delete("/patients/me/medical-history/access-grants/" + grantId)
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(sharedTimelinePath).header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void careActionPlansAggregateAllWorkflowTypesForTheirOwners() throws Exception {
         String admin = login("admin@example.com", "admin-password-123");
         register("action-plan-patient@example.com");

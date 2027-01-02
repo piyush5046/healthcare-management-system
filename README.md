@@ -55,6 +55,10 @@ incorrect.
   follow-up; this does not change the prescription.
 - Patient care overview with upcoming appointments, recent lab results and visit
   summaries, plus open tasks; doctors get a queue of tasks needing help or overdue.
+- Patient health timeline combining recorded appointments, visit summaries, lab
+  results, medication reconciliation, referrals, preventive-care items, and follow-up
+  tasks. Clinicians can view it only through the patient's active, explicit history
+  grant; clinician reads are audited. It is read-only and does not provide advice.
 - Doctor-managed weekly availability in an IANA time zone, date-specific time off, and a
   patient-facing list of open 30-minute slots.
 - Time-off conflict review and in-app notices for affected patients.

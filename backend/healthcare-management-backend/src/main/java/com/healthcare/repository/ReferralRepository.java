@@ -18,6 +18,12 @@ public interface ReferralRepository extends JpaRepository<Referral, Long> {
 
     @Query("select referral from Referral referral " +
             "join fetch referral.appointment appointment " +
+            "join fetch referral.receivingDoctor " +
+            "where appointment.patient.id = :patientId order by referral.updatedAt desc, referral.id desc")
+    List<Referral> findTimelineForPatient(@Param("patientId") Long patientId, Pageable pageable);
+
+    @Query("select referral from Referral referral " +
+            "join fetch referral.appointment appointment " +
             "join fetch appointment.doctor " +
             "join fetch referral.receivingDoctor " +
             "where appointment.patient.id = :patientId and referral.status in :statuses " +

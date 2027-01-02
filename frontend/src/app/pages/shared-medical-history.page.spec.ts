@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
 import { ApiService } from '../core/api.service';
 import { SharedMedicalHistoryPage } from './shared-medical-history.page';
@@ -23,7 +24,7 @@ describe('shared medical histories for doctors', () => {
     }));
     TestBed.configureTestingModule({
       imports: [SharedMedicalHistoryPage],
-      providers: [{ provide: ApiService, useValue: api }],
+      providers: [provideRouter([]), { provide: ApiService, useValue: api }],
     });
   });
 
@@ -36,6 +37,7 @@ describe('shared medical histories for doctors', () => {
 
     const root: HTMLElement = fixture.nativeElement;
     expect(root.textContent).toContain('Patient #12');
+    expect(root.querySelector('a[href="/doctor/patient-timeline/12"]')).not.toBeNull();
     expect(root.textContent).not.toContain('Latex');
     Array.from(root.querySelectorAll<HTMLButtonElement>('button'))
       .find(button => button.textContent?.trim() === 'View history')!.click();

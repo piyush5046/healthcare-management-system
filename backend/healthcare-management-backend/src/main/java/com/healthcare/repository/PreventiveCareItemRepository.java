@@ -16,6 +16,10 @@ public interface PreventiveCareItemRepository extends JpaRepository<PreventiveCa
 
     List<PreventiveCareItem> findByAppointmentPatientIdOrderByDueDateAscIdAsc(Long patientId, Pageable pageable);
 
+    @Query("select item from PreventiveCareItem item join fetch item.appointment appointment " +
+            "where appointment.patient.id = :patientId order by item.updatedAt desc, item.id desc")
+    List<PreventiveCareItem> findTimelineForPatient(@Param("patientId") Long patientId, Pageable pageable);
+
     @Query("select item from PreventiveCareItem item " +
             "join fetch item.appointment appointment " +
             "join fetch appointment.doctor " +

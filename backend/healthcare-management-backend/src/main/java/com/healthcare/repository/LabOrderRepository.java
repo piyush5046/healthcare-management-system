@@ -24,4 +24,9 @@ public interface LabOrderRepository extends JpaRepository<LabOrder, Long> {
             "where appointment.patient.id = :patientId and labOrder.result is not null " +
             "order by labOrder.resultedAt desc, labOrder.id desc")
     List<LabOrder> findRecentResultsForPatient(@Param("patientId") Long patientId, Pageable pageable);
+
+    @Query("select labOrder from LabOrder labOrder join fetch labOrder.appointment appointment " +
+            "where appointment.patient.id = :patientId and labOrder.result is not null " +
+            "order by labOrder.resultedAt desc, labOrder.id desc")
+    List<LabOrder> findTimelineResultsForPatient(@Param("patientId") Long patientId, Pageable pageable);
 }
