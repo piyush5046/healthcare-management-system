@@ -246,6 +246,8 @@ export interface MedicationDoseEvent {
   dosage: string;
   loggedAt: string;
   status: 'TAKEN' | 'MISSED';
+  reviewedAt: string | null;
+  reviewNote: string | null;
 }
 export interface DoctorRefillRequest {
   id: number;

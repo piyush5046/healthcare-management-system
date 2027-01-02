@@ -22,6 +22,7 @@ describe('notifications page', () => {
       { id: 2, type: 'APPOINTMENT_REMINDER_1_HOUR', resourceId: 8, createdAt: '2030-01-02T10:00:00Z', readAt: null },
       { id: 3, type: 'WAITLIST_SLOT_AVAILABLE', resourceId: 9, createdAt: '2030-01-03T10:00:00Z', readAt: null },
       { id: 4, type: 'MEDICATION_DOSE_REPORTED', resourceId: 10, createdAt: '2030-01-04T10:00:00Z', readAt: null },
+      { id: 5, type: 'MEDICATION_DOSE_REVIEWED', resourceId: 11, createdAt: '2030-01-05T10:00:00Z', readAt: null },
     ]));
     const fixture = TestBed.createComponent(NotificationsPage);
     fixture.detectChanges();
@@ -33,9 +34,12 @@ describe('notifications page', () => {
     expect(root.textContent).toContain('Appointment starts in 1 hour');
     expect(root.textContent).toContain('A waitlisted slot is held for you for 15 minutes');
     expect(Array.from(root.querySelectorAll('a')).map(link => link.textContent?.trim()))
-      .toEqual(['View appointment', 'View appointment', 'View waitlist', 'View medication activity']);
+      .toEqual(['View appointment', 'View appointment', 'View waitlist',
+        'View medication activity', 'View medication activity']);
     expect(root.textContent).toContain('A patient reported medication activity');
     expect(root.textContent).toContain('Medication dose #10');
+    expect(root.textContent).toContain('Your clinician reviewed a medication dose report');
+    expect(root.textContent).toContain('Medication dose #11');
   });
 
   it('labels and links appointment lifecycle notifications', async () => {

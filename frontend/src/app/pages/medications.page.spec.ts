@@ -21,10 +21,12 @@ describe('medications page', () => {
   };
   let requested = false;
   let doseReported = false;
+  let doseReviewed = false;
 
   beforeEach(() => {
     requested = false;
     doseReported = false;
+    doseReviewed = false;
     api.get.mockReset();
     api.post.mockReset();
     api.patch.mockReset();
@@ -44,6 +46,8 @@ describe('medications page', () => {
         id: 20, prescriptionId: 7, appointmentId: 12, patientId: 2,
         medication: 'Synthetic medication', dosage: 'Synthetic dosage',
         loggedAt: '2090-01-02T10:00:00Z', status: 'TAKEN',
+        reviewedAt: doseReviewed ? '2090-01-02T11:00:00Z' : null,
+        reviewNote: doseReviewed ? 'Please contact the clinic if this continues.' : null,
       }] : []);
       if (path === '/doctor/refill-requests') return of([{
         id: 10, prescriptionId: 7, appointmentId: 12, patientId: 5,
@@ -55,6 +59,8 @@ describe('medications page', () => {
         id: 20, prescriptionId: 7, appointmentId: 12, patientId: 2,
         medication: 'Synthetic medication', dosage: 'Synthetic dosage',
         loggedAt: '2090-01-02T10:00:00Z', status: 'MISSED',
+        reviewedAt: doseReviewed ? '2090-01-02T11:00:00Z' : null,
+        reviewNote: doseReviewed ? 'Please contact the clinic if this continues.' : null,
       }]);
       return of([]);
     });
@@ -63,7 +69,10 @@ describe('medications page', () => {
       if (path.includes('/dose-events')) doseReported = true;
       return of({});
     });
-    api.patch.mockReturnValue(of({}));
+    api.patch.mockImplementation((path: string) => {
+      if (path.includes('/medication-adherence/')) doseReviewed = true;
+      return of({});
+    });
     TestBed.configureTestingModule({
       imports: [MedicationsPage],
       providers: [
@@ -130,5 +139,49 @@ describe('medications page', () => {
     expect(root.textContent).toContain('Refill request approved.');
     expect(root.textContent).toContain('Synthetic medication');
     expect(root.textContent).toContain('Missed');
+  });
+
+  it('filters unreviewed dose reports and sends a patient-visible review note', async () => {
+    auth.account.set({ id: 3, email: 'doctor@example.test', role: 'DOCTOR' });
+    const fixture = TestBed.createComponent(MedicationsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+
+    expect(root.textContent).toContain('1 need review');
+    const note = root.querySelector('textarea[placeholder="Write a brief follow-up note"]') as HTMLTextAreaElement;
+    note.value = 'Please contact the clinic if this continues.';
+    note.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    Array.from(root.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'Mark reviewed & send note')?.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.patch).toHaveBeenCalledWith('/doctor/medication-adherence/20/review', {
+      note: 'Please contact the clinic if this continues.',
+    });
+    expect(root.textContent).toContain('Dose report reviewed and follow-up sent to the patient.');
+    expect(root.textContent).toContain('No reports need review');
+
+    Array.from(root.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'Reviewed')?.click();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Please contact the clinic if this continues.');
+  });
+
+  it('shows the clinician follow-up note in patient dose history', async () => {
+    auth.account.set({ id: 2, email: 'patient@example.test', role: 'PATIENT' });
+    doseReported = true;
+    doseReviewed = true;
+    const fixture = TestBed.createComponent(MedicationsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect((fixture.nativeElement as HTMLElement).textContent)
+      .toContain('Clinician follow-up: Please contact the clinic if this continues.');
   });
 });

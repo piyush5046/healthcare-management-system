@@ -1219,10 +1219,11 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
         send(post(firstDosePath), patient, Map.of("status", "INVALID")).andExpect(status().isBadRequest());
         send(post(firstDosePath), otherPatient, Map.of("status", "TAKEN")).andExpect(status().isNotFound());
         send(post(firstDosePath), doctor, Map.of("status", "TAKEN")).andExpect(status().isForbidden());
-        send(post(firstDosePath), patient, Map.of("status", "TAKEN"))
+        JsonNode takenDose = body(send(post(firstDosePath), patient, Map.of("status", "TAKEN"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("TAKEN"))
-                .andExpect(jsonPath("$.prescriptionId").value(firstPrescriptionId));
+                .andExpect(jsonPath("$.prescriptionId").value(firstPrescriptionId)));
+        long takenDoseId = takenDose.path("id").asLong();
         send(post("/patient/prescriptions/" + secondPrescriptionId + "/dose-events"), patient,
                 Map.of("status", "MISSED")).andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("MISSED"));
         mvc.perform(get(doseEventsPath).header("Authorization", "Bearer " + patient))
@@ -1235,6 +1236,31 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
                 .andExpect(jsonPath("$[?(@.status == 'MISSED')]").isNotEmpty());
         mvc.perform(get("/doctor/medication-adherence").header("Authorization", "Bearer " + otherDoctor))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        String doseReviewPath = "/doctor/medication-adherence/" + takenDoseId + "/review";
+        send(patch(doseReviewPath), patient, Map.of("note", "Synthetic follow-up note"))
+                .andExpect(status().isForbidden());
+        send(patch(doseReviewPath), otherDoctor, Map.of("note", "Synthetic follow-up note"))
+                .andExpect(status().isNotFound());
+        send(patch(doseReviewPath), doctor, Map.of("note", "  "))
+                .andExpect(status().isBadRequest());
+        send(patch(doseReviewPath), doctor, Map.of("note", "Synthetic follow-up note"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reviewNote").value("Synthetic follow-up note"))
+                .andExpect(jsonPath("$.reviewedAt").isNotEmpty());
+        send(patch(doseReviewPath), doctor, Map.of("note", "Another note"))
+                .andExpect(status().isConflict());
+        JsonNode patientDoseHistory = body(mvc.perform(get(doseEventsPath)
+                .header("Authorization", "Bearer " + patient)).andExpect(status().isOk()));
+        boolean patientSawReview = false;
+        for (JsonNode event : patientDoseHistory) {
+            if (event.path("id").asLong() == takenDoseId) {
+                patientSawReview = "Synthetic follow-up note".equals(event.path("reviewNote").asText());
+            }
+        }
+        assertTrue(patientSawReview);
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.type == 'MEDICATION_DOSE_REVIEWED')]").isNotEmpty());
         mvc.perform(get("/notifications").header("Authorization", "Bearer " + doctor))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.type == 'MEDICATION_DOSE_REPORTED')]").isNotEmpty());

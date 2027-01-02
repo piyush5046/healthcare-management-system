@@ -1,13 +1,20 @@
 package com.healthcare.repository;
 
 import com.healthcare.entity.MedicationDoseEvent;
+import jakarta.persistence.LockModeType;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface MedicationDoseEventRepository extends JpaRepository<MedicationDoseEvent, Long> {
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select event from MedicationDoseEvent event where event.id = :id")
+    Optional<MedicationDoseEvent> findByIdForUpdate(@Param("id") Long id);
+
     List<MedicationDoseEvent> findByPrescriptionAppointmentPatientIdOrderByLoggedAtDescIdDesc(
             Long patientId, Pageable pageable);
 

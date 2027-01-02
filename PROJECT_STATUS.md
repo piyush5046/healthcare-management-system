@@ -10,7 +10,7 @@ timeline, synthetic notes, prescriptions and refill requests, lab orders/results
 with patient acknowledgments, clarification requests and assigned-doctor
 response queue, specialist referrals with patient status tracking and receiving
 doctor queues, clinician-entered preventive-care tracking, patient-reported
-medication dose history, follow-up tasks, patient care overviews, manual demo invoices,
+medication dose history with clinician follow-up, follow-up tasks, patient care overviews, manual demo invoices,
 configurable appointment reminders, patient waitlists with
 sequential timed offers, in-app notifications and selected audit events. An
 Angular frontend provides role-specific demo workflows. See

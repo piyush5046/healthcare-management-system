@@ -37,6 +37,10 @@ public class MedicationDoseEvent {
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(nullable = false, length = 12)
     private Status status;
+    @Column(name = "reviewed_at")
+    private Instant reviewedAt;
+    @Column(name = "review_note", length = 500)
+    private String reviewNote;
     protected MedicationDoseEvent() { }
 
     public MedicationDoseEvent(Prescription prescription, Status status, Instant loggedAt) {
@@ -49,4 +53,10 @@ public class MedicationDoseEvent {
     public Prescription getPrescription() { return prescription; }
     public Instant getLoggedAt() { return loggedAt; }
     public Status getStatus() { return status; }
+    public Instant getReviewedAt() { return reviewedAt; }
+    public String getReviewNote() { return reviewNote; }
+    public void review(String note, Instant reviewedAt) {
+        this.reviewNote = note;
+        this.reviewedAt = reviewedAt.truncatedTo(ChronoUnit.MICROS);
+    }
 }
