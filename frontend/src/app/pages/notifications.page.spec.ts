@@ -48,6 +48,8 @@ describe('notifications page', () => {
       { id: 9, type: 'FOLLOW_UP_TASK_COMPLETED', resourceId: 15, createdAt: '2030-01-09T10:00:00Z', readAt: null },
       { id: 10, type: 'FOLLOW_UP_TASK_HELP_REQUESTED', resourceId: 16, createdAt: '2030-01-10T10:00:00Z', readAt: null },
       { id: 11, type: 'FOLLOW_UP_TASK_REOPENED', resourceId: 17, createdAt: '2030-01-11T10:00:00Z', readAt: null },
+      { id: 12, type: 'PREVENTIVE_CARE_ADDED', resourceId: 18, createdAt: '2030-01-12T10:00:00Z', readAt: null },
+      { id: 13, type: 'PREVENTIVE_CARE_STATUS_CHANGED', resourceId: 19, createdAt: '2030-01-13T10:00:00Z', readAt: null },
     ]));
     const fixture = TestBed.createComponent(NotificationsPage);
     fixture.detectChanges();
@@ -66,9 +68,13 @@ describe('notifications page', () => {
     expect(root.textContent).toContain('Your patient completed a follow-up task');
     expect(root.textContent).toContain('Your patient requested help with a follow-up task');
     expect(root.textContent).toContain('A follow-up task was reopened');
+    expect(root.textContent).toContain('A clinician added a preventive-care item');
+    expect(root.textContent).toContain('A patient updated a preventive-care item');
     expect(Array.from(root.querySelectorAll('a')).map(link => link.textContent?.trim()))
       .toEqual(['View appointment', 'View appointment', 'View rescheduling history',
         'View visit summary', 'View follow-up plan', 'View lab result', 'View follow-up tasks',
-        'View follow-up tasks', 'View follow-up tasks', 'View follow-up tasks', 'View follow-up tasks']);
+        'View follow-up tasks', 'View follow-up tasks', 'View follow-up tasks', 'View follow-up tasks',
+        'View preventive-care item', 'View preventive-care item']);
+    expect(root.textContent).toContain('Preventive care #18');
   });
 });

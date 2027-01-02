@@ -14,6 +14,7 @@ import { DoctorReviewsPage } from './pages/doctor-reviews.page';
 import { AccountSecurityPage } from './pages/account-security.page';
 import { MedicationsPage } from './pages/medications.page';
 import { ReferralsPage } from './pages/referrals.page';
+import { PreventiveCarePage } from './pages/preventive-care.page';
 
 export const routes: Routes = [
   { path: 'login', component: AuthPage },
@@ -22,6 +23,7 @@ export const routes: Routes = [
   { path: 'appointments', loadComponent: () => import('./pages/appointments.page').then(m => m.AppointmentsPage), canActivate: [authGuard] },
   { path: 'medications', component: MedicationsPage, canActivate: [authGuard, roleGuard('PATIENT', 'DOCTOR')] },
   { path: 'referrals', component: ReferralsPage, canActivate: [authGuard, roleGuard('PATIENT', 'DOCTOR')] },
+  { path: 'preventive-care', component: PreventiveCarePage, canActivate: [authGuard, roleGuard('PATIENT')] },
   { path: 'availability', component: AvailabilityPage, canActivate: [authGuard, roleGuard('DOCTOR')] },
   { path: 'doctor/reviews', component: DoctorReviewsPage, canActivate: [authGuard, roleGuard('DOCTOR')] },
   { path: 'doctor/lab-result-follow-ups', loadComponent: () => import('./pages/doctor-lab-result-follow-ups.page').then(m => m.DoctorLabResultFollowUpsPage), canActivate: [authGuard, roleGuard('DOCTOR')] },

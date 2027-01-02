@@ -77,6 +77,20 @@ export interface Referral {
   createdAt: string;
   updatedAt: string;
 }
+export type PreventiveCareCategory = 'SCREENING' | 'VACCINATION' | 'OTHER';
+export type PreventiveCareStatus = 'DUE' | 'SCHEDULED' | 'COMPLETED' | 'DECLINED';
+export interface PreventiveCareItem {
+  id: number;
+  appointmentId: number;
+  patientId: number;
+  doctorName: string;
+  category: PreventiveCareCategory;
+  title: string;
+  dueDate: string;
+  status: PreventiveCareStatus;
+  createdAt: string;
+  updatedAt: string;
+}
 export interface AppointmentWaitlistEntry {
   id: number;
   doctorId: number;
