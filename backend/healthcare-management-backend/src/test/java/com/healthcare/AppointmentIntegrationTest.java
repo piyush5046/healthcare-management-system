@@ -811,6 +811,109 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
+    void specialistReferralsAreScopedAndProgressThroughAssignedDoctorQueue() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("referral-patient@example.com");
+        register("referral-other-patient@example.com");
+        String patient = login("referral-patient@example.com", "patient-password-123");
+        String otherPatient = login("referral-other-patient@example.com", "patient-password-123");
+        long patientId = users.findByEmail("referral-patient@example.com").orElseThrow().getId();
+        long referrerDoctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "referrer-doctor@example.com", "password", "referrer-password-123",
+                "name", "Referring Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        long specialistDoctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "specialist-doctor@example.com", "password", "specialist-password-123",
+                "name", "Demo Specialist", "specialization", "Cardiology")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        long otherDoctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "referral-other-doctor@example.com", "password", "other-doctor-password-123",
+                "name", "Other Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        String referrer = login("referrer-doctor@example.com", "referrer-password-123");
+        String specialist = login("specialist-doctor@example.com", "specialist-password-123");
+        String otherDoctor = login("referral-other-doctor@example.com", "other-doctor-password-123");
+        long referrerUserId = users.findByEmail("referrer-doctor@example.com").orElseThrow().getId();
+        long specialistUserId = users.findByEmail("specialist-doctor@example.com").orElseThrow().getId();
+        allowAllWeek(referrer);
+        allowAllWeek(specialist);
+        allowAllWeek(otherDoctor);
+
+        Instant startsAt = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        long appointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", referrerDoctorId, "startsAt", startsAt.toString()))
+                .andExpect(status().isCreated())).get("id").asLong();
+        String referralsPath = "/appointments/" + appointmentId + "/referrals";
+        Map<String, Object> request = Map.of(
+                "receivingDoctorId", specialistDoctorId, "reason", "Synthetic referral reason");
+
+        send(post(referralsPath), patient, request).andExpect(status().isForbidden());
+        mvc.perform(get(referralsPath).header("Authorization", "Bearer " + otherDoctor))
+                .andExpect(status().isNotFound());
+        send(post(referralsPath), referrer, request).andExpect(status().isConflict());
+        send(patch("/appointments/" + appointmentId + "/status"), referrer, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        send(post(referralsPath), referrer, Map.of(
+                "receivingDoctorId", referrerDoctorId, "reason", "Synthetic referral reason"))
+                .andExpect(status().isConflict());
+        send(post(referralsPath), referrer, Map.of(
+                "receivingDoctorId", specialistDoctorId, "reason", "  ")).andExpect(status().isBadRequest());
+        JsonNode created = body(send(post(referralsPath), referrer, request)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("REQUESTED"))
+                .andExpect(jsonPath("$.receivingDoctorName").value("Demo Specialist")));
+        long referralId = created.get("id").asLong();
+
+        mvc.perform(get("/patient/referrals").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].reason").value("Synthetic referral reason"));
+        mvc.perform(get("/patient/referrals").header("Authorization", "Bearer " + otherPatient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/doctor/referral-queue").header("Authorization", "Bearer " + specialist))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(get("/doctor/referral-queue").header("Authorization", "Bearer " + referrer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/doctor/referral-queue").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isForbidden());
+
+        String statusPath = "/doctor/referrals/" + referralId + "/status";
+        send(patch(statusPath), otherDoctor, Map.of("status", "ACCEPTED")).andExpect(status().isNotFound());
+        send(patch(statusPath), specialist, Map.of("status", "SCHEDULED")).andExpect(status().isConflict());
+        send(patch(statusPath), specialist, Map.of("status", "ACCEPTED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACCEPTED"));
+        send(patch(statusPath), specialist, Map.of("status", "SCHEDULED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SCHEDULED"));
+        send(patch(statusPath), specialist, Map.of("status", "COMPLETED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
+        send(patch(statusPath), specialist, Map.of("status", "ACCEPTED")).andExpect(status().isConflict());
+        mvc.perform(get("/doctor/referral-queue").header("Authorization", "Bearer " + specialist))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+
+        JsonNode second = body(send(post(referralsPath), referrer, request)
+                .andExpect(status().isCreated()));
+        long secondReferralId = second.get("id").asLong();
+        send(patch("/doctor/referrals/" + secondReferralId + "/status"), specialist,
+                Map.of("status", "DECLINED")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DECLINED"));
+        mvc.perform(get(referralsPath).header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2));
+        assertEquals(1, reminderCount(patientId, referralId, Notification.Type.REFERRAL_CREATED));
+        assertEquals(1, reminderCount(patientId, secondReferralId, Notification.Type.REFERRAL_CREATED));
+        assertEquals(1, reminderCount(specialistUserId, referralId, Notification.Type.REFERRAL_CREATED));
+        assertEquals(1, reminderCount(specialistUserId, secondReferralId, Notification.Type.REFERRAL_CREATED));
+        assertEquals(3, reminderCount(patientId, referralId, Notification.Type.REFERRAL_STATUS_CHANGED));
+        assertEquals(1, reminderCount(patientId, secondReferralId, Notification.Type.REFERRAL_STATUS_CHANGED));
+        assertEquals(3, reminderCount(referrerUserId, referralId, Notification.Type.REFERRAL_STATUS_CHANGED));
+        assertEquals(1, reminderCount(referrerUserId, secondReferralId, Notification.Type.REFERRAL_STATUS_CHANGED));
+
+        List<AuditEvent> referralAudit = auditEvents
+                .findByResourceTypeAndResourceIdOrderByIdAsc("REFERRAL", referralId);
+        assertTrue(referralAudit.stream().anyMatch(event -> event.getAction().equals("REFERRAL_CREATED")));
+        assertTrue(referralAudit.stream().anyMatch(event -> event.getAction().equals("REFERRAL_STATUS_CHANGED")));
+        assertFalse(referralAudit.toString().contains("Synthetic referral reason"));
+    }
+
+    @Test
     void completedVisitsHavePatientSummariesAuditedEditsAndOneFollowUpReminder() throws Exception {
         String admin = login("admin@example.com", "admin-password-123");
         register("summary-patient@example.com");

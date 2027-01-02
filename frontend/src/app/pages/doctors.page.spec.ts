@@ -1,5 +1,6 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { ActivatedRoute } from '@angular/router';
 import { of, Subject } from 'rxjs';
 import { ApiService } from '../core/api.service';
 import { AuthService } from '../core/auth.service';
@@ -7,6 +8,7 @@ import { DoctorsPage } from './doctors.page';
 
 describe('available appointment slots', () => {
   const api = { get: vi.fn(), post: vi.fn() };
+  const route = { snapshot: { queryParamMap: { get: vi.fn() } } };
   const doctors = [
     { id: 1, name: 'First Doctor', specialization: 'General', timezone: 'UTC' },
     { id: 2, name: 'Second Doctor', specialization: 'General', timezone: 'UTC' },
@@ -15,6 +17,7 @@ describe('available appointment slots', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2090, 0, 2));
+    route.snapshot.queryParamMap.get.mockReset().mockReturnValue(null);
     api.get.mockReset().mockImplementation((path: string) => path === '/doctors' ? of(doctors) : of(['2090-01-02T10:00:00Z']));
     api.post.mockReset().mockReturnValue(of({ id: 1 }));
     TestBed.configureTestingModule({
@@ -22,6 +25,7 @@ describe('available appointment slots', () => {
       providers: [
         { provide: ApiService, useValue: api },
         { provide: AuthService, useValue: { account: signal({ role: 'PATIENT' }) } },
+        { provide: ActivatedRoute, useValue: route },
       ],
     });
   });
@@ -53,6 +57,16 @@ describe('available appointment slots', () => {
     root.querySelector('form')!.dispatchEvent(new Event('submit'));
     await fixture.whenStable();
     expect(api.post).toHaveBeenCalledWith('/appointments', { doctorId: 1, startsAt: lateSlot });
+  });
+
+  it('preselects a referred specialist from the directory link', async () => {
+    route.snapshot.queryParamMap.get.mockReturnValue('2');
+    const fixture = TestBed.createComponent(DoctorsPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(api.get).toHaveBeenCalledWith('/doctors/2/slots?date=2090-01-02');
   });
 
   it('books a displayed slot and refreshes the list', async () => {

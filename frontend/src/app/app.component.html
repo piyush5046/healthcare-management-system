@@ -9,6 +9,7 @@
         <a routerLink="/appointments" routerLinkActive="active"><span class="nav-icon">▦</span> Appointments</a>
         @if (account.role !== 'ADMIN') {
           <a routerLink="/medications" routerLinkActive="active"><span class="nav-icon">✚</span> Medications</a>
+          <a routerLink="/referrals" routerLinkActive="active"><span class="nav-icon">↗</span> Referrals</a>
         }
         @if (account.role === 'DOCTOR') {
           <a routerLink="/availability" routerLinkActive="active"><span class="nav-icon">◷</span> Availability</a>

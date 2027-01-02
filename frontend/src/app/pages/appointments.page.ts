@@ -7,7 +7,7 @@ import { firstValueFrom, forkJoin, of } from 'rxjs';
 import { ApiService, errorMessage } from '../core/api.service';
 import { dateInTimezone, formatLocalSlot, localDate, localSlots, localTimeZone } from '../core/appointment-slots';
 import { AuthService } from '../core/auth.service';
-import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorReview, FollowUpTask, FollowUpTaskStatus, LabOrder, LabResultFollowUpRequest, Note, PatientMedicalHistory, PreVisitIntake, Prescription, RescheduleHistory, RescheduleRequest, VisitSummary } from '../core/models';
+import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorReview, FollowUpTask, FollowUpTaskStatus, LabOrder, LabResultFollowUpRequest, Note, PatientMedicalHistory, PreVisitIntake, Prescription, Referral, ReferralStatus, RescheduleHistory, RescheduleRequest, VisitSummary } from '../core/models';
 
 @Component({
   imports: [CommonModule, FormsModule],
@@ -181,6 +181,28 @@ import { Appointment, AppointmentActivity, AppointmentStatus, Doctor, DoctorRevi
         }
         <div class="detail-section"><h3>Notes</h3>@if (notes().length === 0) { <p class="muted">No notes yet.</p> } @for (note of notes(); track note.id) { <div class="detail-item"><p>{{ note.content }}</p><small>{{ note.createdAt | date:'medium' }}</small></div> }</div>
         <div class="detail-section"><h3>Prescriptions</h3>@if (prescriptions().length === 0) { <p class="muted">No prescriptions yet.</p> } @for (prescription of prescriptions(); track prescription.id) { <div class="detail-item"><strong>{{ prescription.medication }}</strong><p>{{ prescription.dosage }} · {{ prescription.instructions }}</p></div> }</div>
+        <div class="detail-section"><h3>Specialist referrals</h3>
+          <p class="form-help">Demo referral records only. Use synthetic information; status updates do not provide clinical advice.</p>
+          @if (referrals().length === 0) { <p class="muted">No specialist referrals have been created for this visit.</p> }
+          @for (referral of referrals(); track referral.id) {
+            <div class="detail-item">
+              <strong>{{ referral.receivingDoctorName }} · {{ referral.receivingSpecialization }}</strong>
+              <p>Status: {{ referralStatusLabel(referral.status) }}</p>
+              <p class="preserve-lines">{{ referral.reason }}</p>
+              <small>Updated {{ referral.updatedAt | date:'medium' }}</small>
+            </div>
+          }
+          @if (canCreateReferral(appointment)) {
+            <form #referralForm="ngForm" (ngSubmit)="createReferral(appointment)" class="form-stack">
+              <label>Refer to<select name="receivingDoctorId" required [(ngModel)]="referralDraft.receivingDoctorId">
+                <option [ngValue]="null" disabled>Choose a specialist</option>
+                @for (doctor of doctors(); track doctor.id) { @if (doctor.id !== appointment.doctorId) { <option [ngValue]="doctor.id">{{ doctor.name }} · {{ doctor.specialization }}</option> } }
+              </select></label>
+              <label>Referral reason<textarea name="referralReason" required maxlength="1000" rows="3" [(ngModel)]="referralDraft.reason" placeholder="Synthetic reason for the specialist referral"></textarea></label>
+              <button class="button secondary" type="submit" [disabled]="referralForm.invalid || busy()">Create referral</button>
+            </form>
+          }
+        </div>
         <div class="detail-section"><h3>Lab tests and results</h3>
           <p class="form-help">Demo records only. Results are shared with the patient and assigned doctor.</p>
           @if (labOrders().length === 0) { <p class="muted">No lab tests have been ordered for this visit.</p> }
@@ -313,6 +335,7 @@ export class AppointmentsPage implements OnInit, OnDestroy {
   protected readonly notes = signal<Note[]>([]);
   protected readonly preVisitIntake = signal<PreVisitIntake | null>(null);
   protected readonly prescriptions = signal<Prescription[]>([]);
+  protected readonly referrals = signal<Referral[]>([]);
   protected readonly labOrders = signal<LabOrder[]>([]);
   protected readonly followUpTasks = signal<FollowUpTask[]>([]);
   protected readonly visitSummary = signal<VisitSummary | null>(null);
@@ -354,6 +377,7 @@ export class AppointmentsPage implements OnInit, OnDestroy {
   protected rescheduleStartsAt = '';
   protected note = '';
   protected prescription = { medication: '', dosage: '', instructions: '' };
+  protected referralDraft = { receivingDoctorId: null as number | null, reason: '' };
   protected labOrderDraft = { testName: '', instructions: '' };
   protected labResultDrafts: Record<number, string> = {};
   protected labResultFollowUpMessages: Record<number, string> = {};
@@ -500,6 +524,8 @@ export class AppointmentsPage implements OnInit, OnDestroy {
     this.medicalHistoryError.set('');
     this.note = '';
     this.prescription = { medication: '', dosage: '', instructions: '' };
+    this.referrals.set([]);
+    this.referralDraft = { receivingDoctorId: null, reason: '' };
     this.labOrders.set([]);
     this.labOrderDraft = { testName: '', instructions: '' };
     this.labResultDrafts = {};
@@ -561,6 +587,8 @@ export class AppointmentsPage implements OnInit, OnDestroy {
     this.note = '';
     this.prescription = { medication: '', dosage: '', instructions: '' };
     this.followUpTasks.set([]);
+    this.referrals.set([]);
+    this.referralDraft = { receivingDoctorId: null, reason: '' };
     this.followUpTaskDraft = { title: '', description: '', dueDate: '' };
     this.visitSummary.set(null);
     this.visitSummaryText = '';
@@ -582,12 +610,14 @@ export class AppointmentsPage implements OnInit, OnDestroy {
         labOrders: this.api.get<LabOrder[]>(`/appointments/${appointment.id}/lab-orders`),
         followUpTasks: this.api.get<FollowUpTask[]>(`/appointments/${appointment.id}/follow-up-tasks`),
         preVisitIntake: this.api.get<PreVisitIntake | null>(`/appointments/${appointment.id}/pre-visit-intake`),
+        referrals: this.api.get<Referral[]>(`/appointments/${appointment.id}/referrals`),
         visitSummary: appointment.status === 'COMPLETED'
           ? this.api.get<VisitSummary | null>(`/appointments/${appointment.id}/visit-summary`) : of(null),
       }));
       if (request === this.detailsRequest) {
         this.notes.set(data.notes);
         this.prescriptions.set(data.prescriptions);
+        this.referrals.set(data.referrals);
         this.labOrders.set(data.labOrders);
         this.followUpTasks.set(data.followUpTasks);
         this.preVisitIntake.set(data.preVisitIntake);
@@ -616,6 +646,32 @@ export class AppointmentsPage implements OnInit, OnDestroy {
     return this.auth.account()?.role === 'DOCTOR'
       && (appointment.status === 'SCHEDULED' || appointment.status === 'CONFIRMED')
       && new Date(appointment.startsAt).getTime() > Date.now();
+  }
+  protected canCreateReferral(appointment: Appointment): boolean {
+    return this.auth.account()?.role === 'DOCTOR'
+      && (appointment.status === 'CONFIRMED' || appointment.status === 'IN_PROGRESS'
+        || appointment.status === 'COMPLETED');
+  }
+  protected referralStatusLabel(status: ReferralStatus): string {
+    return status === 'REQUESTED' ? 'Requested'
+      : status === 'ACCEPTED' ? 'Accepted'
+        : status === 'DECLINED' ? 'Declined'
+          : status === 'SCHEDULED' ? 'Scheduled' : 'Completed';
+  }
+  protected async createReferral(appointment: Appointment): Promise<void> {
+    if (this.busy() || this.referralDraft.receivingDoctorId === null) return;
+    this.busy.set(true);
+    this.error.set('');
+    this.success.set('');
+    try {
+      await firstValueFrom(this.api.post<Referral>(
+        `/appointments/${appointment.id}/referrals`,
+        this.referralDraft,
+      ));
+      await this.open(appointment);
+      this.success.set('Specialist referral created and sent to the receiving doctor.');
+    } catch (error: unknown) { this.error.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
   }
   protected canEditPreVisitIntake(appointment: Appointment): boolean {
     return this.auth.account()?.role === 'PATIENT'
