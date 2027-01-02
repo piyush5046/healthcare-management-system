@@ -28,6 +28,7 @@ describe('notifications page', () => {
       { id: 8, type: 'ALLERGY_REPORT_SUBMITTED', resourceId: 14, createdAt: '2030-01-08T10:00:00Z', readAt: null },
       { id: 9, type: 'ALLERGY_REPORT_REVIEWED', resourceId: 15, createdAt: '2030-01-09T10:00:00Z', readAt: null },
       { id: 10, type: 'REFERRAL_OUTCOME_AVAILABLE', resourceId: 16, createdAt: '2030-01-10T10:00:00Z', readAt: null },
+      { id: 11, type: 'FHIR_SHARE_ACCESSED', resourceId: 17, createdAt: '2030-01-11T10:00:00Z', readAt: null },
     ]));
     const fixture = TestBed.createComponent(NotificationsPage);
     fixture.detectChanges();
@@ -42,7 +43,7 @@ describe('notifications page', () => {
       .toEqual(['View appointment', 'View appointment', 'View waitlist',
         'View medication activity', 'View medication activity',
         'View medication activity', 'View medication activity',
-        'Review allergy report', 'View allergy report', 'View referral status']);
+        'Review allergy report', 'View allergy report', 'View referral status', 'Review your FHIR share']);
     expect(root.textContent).toContain('A patient reported medication activity');
     expect(root.textContent).toContain('Medication dose #10');
     expect(root.textContent).toContain('Your clinician reviewed a medication dose report');
@@ -57,6 +58,8 @@ describe('notifications page', () => {
     expect(root.textContent).toContain('Allergy report #15');
     expect(root.textContent).toContain('A specialist referral outcome is available');
     expect(root.textContent).toContain('Referral #16');
+    expect(root.textContent).toContain('Your shared FHIR record was accessed by its selected recipient');
+    expect(root.textContent).toContain('FHIR share #17');
   });
 
   it('labels and links appointment lifecycle notifications', async () => {

@@ -32,7 +32,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
     @Test
     void upgradesLegacySchemaWithoutLosingData() {
         Assumptions.assumeTrue(System.getenv("HEALTHCARE_MYSQL_TEST_URL") != null);
-        assertEquals(35, flyway.info().applied().length);
+        assertEquals(36, flyway.info().applied().length);
 
         jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (1,'patient@example.test','demo','PATIENT')");
         jdbc.update("INSERT INTO user_accounts (id,email,password_hash,role) VALUES (2,'doctor@example.test','demo','DOCTOR')");
@@ -70,7 +70,8 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
                 "REFERRAL_CREATED", "REFERRAL_STATUS_CHANGED", "PREVENTIVE_CARE_ADDED",
                 "PREVENTIVE_CARE_STATUS_CHANGED", "MEDICATION_DOSE_REPORTED", "MEDICATION_DOSE_REVIEWED",
                 "MED_RECONCILIATION_REPORTED", "MED_RECONCILIATION_REVIEWED",
-                "ALLERGY_REPORT_SUBMITTED", "ALLERGY_REPORT_REVIEWED", "REFERRAL_OUTCOME_AVAILABLE");
+                "ALLERGY_REPORT_SUBMITTED", "ALLERGY_REPORT_REVIEWED", "REFERRAL_OUTCOME_AVAILABLE",
+                "FHIR_SHARE_ACCESSED");
         for (String type : types) {
             jdbc.update("INSERT INTO notifications (user_id,type,resource_id,created_at) VALUES (1,?,1,NOW())", type);
         }
@@ -82,7 +83,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
                 "DROP COLUMN reminder_email_24_hours, DROP COLUMN reminder_in_app_1_hour, " +
                 "DROP COLUMN reminder_email_1_hour");
         jdbc.update("DELETE FROM flyway_schema_history WHERE version IN " +
-                "('5','6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35')");
+                "('5','6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36')");
         jdbc.execute("ALTER TABLE appointments DROP INDEX idx_appointment_waiting_room, " +
                 "DROP COLUMN checked_in_at");
         jdbc.execute("DROP TABLE pre_visit_intakes");
@@ -96,7 +97,6 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
         jdbc.execute("DROP TABLE referrals");
         jdbc.execute("DROP TABLE lab_orders");
         jdbc.execute("DROP TABLE visit_summaries");
-        jdbc.execute("DROP TABLE patient_fhir_share_access_sessions");
         jdbc.execute("DROP TABLE patient_fhir_share_access_events");
         jdbc.execute("DROP TABLE patient_fhir_shares");
         jdbc.execute("DROP TABLE patient_medical_history_access_grants");
@@ -111,7 +111,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
         jdbc.execute("ALTER TABLE appointments MODIFY COLUMN status " +
                 "ENUM('SCHEDULED','CONFIRMED','COMPLETED','CANCELLED') NOT NULL");
         assertNotificationRejected("APPOINTMENT_REMINDER_24_HOURS");
-        assertEquals(31, flyway.migrate().migrationsExecuted);
+        assertEquals(32, flyway.migrate().migrationsExecuted);
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables " +
                 "WHERE table_schema=DATABASE() AND table_name='doctor_reviews'", Integer.class));
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns " +
@@ -134,8 +134,14 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
                 "WHERE table_schema=DATABASE() AND table_name='patient_fhir_shares'", Integer.class));
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables " +
                 "WHERE table_schema=DATABASE() AND table_name='patient_fhir_share_access_events'", Integer.class));
-        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables " +
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables " +
                 "WHERE table_schema=DATABASE() AND table_name='patient_fhir_share_access_sessions'", Integer.class));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns " +
+                "WHERE table_schema=DATABASE() AND table_name='patient_fhir_shares' AND column_name='recipient_email'",
+                Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns " +
+                "WHERE table_schema=DATABASE() AND table_name='patient_fhir_shares' " +
+                "AND column_name='verification_code_hash'", Integer.class));
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables " +
                 "WHERE table_schema=DATABASE() AND table_name='visit_summaries'", Integer.class));
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables " +
@@ -212,7 +218,6 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
         jdbc.execute("DROP TABLE password_reset_tokens");
         jdbc.execute("DROP TABLE email_verification_tokens");
         jdbc.execute("DROP TABLE refresh_tokens");
-        jdbc.execute("DROP TABLE patient_fhir_share_access_sessions");
         jdbc.execute("DROP TABLE patient_fhir_share_access_events");
         jdbc.execute("DROP TABLE patient_fhir_shares");
         jdbc.execute("DROP TABLE patient_medical_history_access_grants");
@@ -239,7 +244,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
 
         Flyway upgrade = Flyway.configure().dataSource(dataSource).baselineVersion("0")
                 .baselineOnMigrate(true).load();
-        assertEquals(35, upgrade.migrate().migrationsExecuted);
+        assertEquals(36, upgrade.migrate().migrationsExecuted);
         assertEquals(0, upgrade.migrate().migrationsExecuted);
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables " +
                 "WHERE table_schema=DATABASE() AND table_name='lab_orders'", Integer.class));
@@ -249,7 +254,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
                 "WHERE table_schema=DATABASE() AND table_name='patient_fhir_shares'", Integer.class));
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables " +
                 "WHERE table_schema=DATABASE() AND table_name='patient_fhir_share_access_events'", Integer.class));
-        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables " +
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables " +
                 "WHERE table_schema=DATABASE() AND table_name='patient_fhir_share_access_sessions'", Integer.class));
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables " +
                 "WHERE table_schema=DATABASE() AND table_name='pre_visit_intakes'", Integer.class));
@@ -290,7 +295,7 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
         jdbc.update("UPDATE appointments SET status='CONFIRMED' WHERE id=1");
         assertEquals("UTC", jdbc.queryForObject("SELECT timezone_id FROM doctors WHERE id=1", String.class));
         assertEquals("APPOINTMENT_BOOKED", jdbc.queryForObject("SELECT type FROM notifications WHERE id=1", String.class));
-        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.table_constraints " +
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.table_constraints " +
                 "WHERE table_schema=DATABASE() AND table_name='notifications' " +
                 "AND constraint_name='chk_notification_type' AND constraint_type='CHECK'", Integer.class));
         assertEquals(Boolean.TRUE, jdbc.queryForObject("SELECT reminder_in_app_24_hours FROM user_accounts WHERE id=1", Boolean.class));
@@ -309,7 +314,8 @@ class DatabaseMigrationIntegrationTest extends DatabaseTestSupport {
                 "REFERRAL_STATUS_CHANGED", "PREVENTIVE_CARE_ADDED",
                 "PREVENTIVE_CARE_STATUS_CHANGED", "MEDICATION_DOSE_REPORTED", "MEDICATION_DOSE_REVIEWED",
                 "MED_RECONCILIATION_REPORTED", "MED_RECONCILIATION_REVIEWED",
-                "ALLERGY_REPORT_SUBMITTED", "ALLERGY_REPORT_REVIEWED", "REFERRAL_OUTCOME_AVAILABLE")) {
+                "ALLERGY_REPORT_SUBMITTED", "ALLERGY_REPORT_REVIEWED", "REFERRAL_OUTCOME_AVAILABLE",
+                "FHIR_SHARE_ACCESSED")) {
             jdbc.update("INSERT INTO notifications (user_id,type,resource_id,created_at) VALUES (1,?,1,NOW())", type);
             assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM notifications WHERE type=?", Integer.class, type));
         }

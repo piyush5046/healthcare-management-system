@@ -8,7 +8,9 @@ export class ApiService {
   private readonly http = inject(HttpClient);
 
   get<T>(path: string): Observable<T> { return this.http.get<T>(`/api${path}`); }
-  post<T>(path: string, body: unknown): Observable<T> { return this.http.post<T>(`/api${path}`, body); }
+  post<T>(path: string, body: unknown, headers?: HttpHeaders): Observable<T> {
+    return this.http.post<T>(`/api${path}`, body, headers ? { headers } : {});
+  }
   postWithoutAuth<T>(path: string, body: unknown, headers: HttpHeaders): Observable<T> {
     return this.http.post<T>(`/api${path}`, body, {
       headers,

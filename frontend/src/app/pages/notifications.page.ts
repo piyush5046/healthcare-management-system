@@ -18,7 +18,8 @@ import { Notification } from '../core/models';
           <div class="row-main">
             <strong>{{ label(notification.type) }}</strong>
             <small>{{ resourceLabel(notification.type) }} #{{ notification.resourceId }} · {{ notification.createdAt | date:'medium' }}</small>
-            @if (notification.type === 'WAITLIST_SLOT_AVAILABLE') { <a routerLink="/waitlist">View waitlist</a> }
+            @if (notification.type === 'FHIR_SHARE_ACCESSED') { <a routerLink="/profile">Review your FHIR share</a> }
+            @else if (notification.type === 'WAITLIST_SLOT_AVAILABLE') { <a routerLink="/waitlist">View waitlist</a> }
             @else if (notification.type === 'ALLERGY_REPORT_SUBMITTED') { <a routerLink="/doctor/shared-medical-history">Review allergy report</a> }
             @else if (notification.type === 'ALLERGY_REPORT_REVIEWED') { <a routerLink="/profile">View allergy report</a> }
             @else if (notification.type.startsWith('PRESCRIPTION_REFILL_') || notification.type === 'MEDICATION_DOSE_REPORTED' || notification.type === 'MEDICATION_DOSE_REVIEWED' || notification.type === 'MED_RECONCILIATION_REPORTED' || notification.type === 'MED_RECONCILIATION_REVIEWED') { <a routerLink="/medications">View medication activity</a> }
@@ -78,6 +79,7 @@ export class NotificationsPage implements OnInit {
       value === 'MED_RECONCILIATION_REVIEWED' ? 'Your clinician reviewed your medication status update' :
       value === 'ALLERGY_REPORT_SUBMITTED' ? 'A patient submitted an allergy report for your review' :
       value === 'ALLERGY_REPORT_REVIEWED' ? 'Your clinician reviewed your allergy report' :
+      value === 'FHIR_SHARE_ACCESSED' ? 'Your shared FHIR record was accessed by its selected recipient' :
       value === 'PREVENTIVE_CARE_ADDED' ? 'A clinician added a preventive-care item' :
       value === 'PREVENTIVE_CARE_STATUS_CHANGED' ? 'A patient updated a preventive-care item' :
       value.toLowerCase().replaceAll('_', ' ');
@@ -91,6 +93,7 @@ export class NotificationsPage implements OnInit {
       value === 'MEDICATION_DOSE_REVIEWED' ? 'Medication dose' :
       value === 'MED_RECONCILIATION_REPORTED' || value === 'MED_RECONCILIATION_REVIEWED' ? 'Medication status' :
       value === 'ALLERGY_REPORT_SUBMITTED' || value === 'ALLERGY_REPORT_REVIEWED' ? 'Allergy report' :
+      value === 'FHIR_SHARE_ACCESSED' ? 'FHIR share' :
       value === 'WAITLIST_SLOT_AVAILABLE' ? 'Waitlist entry' : 'Appointment';
   }
   protected async load(): Promise<void> {

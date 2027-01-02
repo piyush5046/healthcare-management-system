@@ -66,14 +66,14 @@ incorrect.
   medical record or a production interoperability profile.
 - Patients can create scoped FHIR R4 share links for selected timeline
   categories and date ranges, bound to a patient-selected recipient email.
-  Recipients must enter a single-use email code (10-minute expiry, five attempts)
-  before a short-lived access session is issued; codes and link/session secrets
-  are stored only as hashes. Verification emails contain no health data, and
-  verifying an address proves mailbox control, not clinician identity. Share
-  links expire within 30 days, can be revoked, and successful accesses are
-  timestamped for the patient. Existing links are revoked when upgrading to
-  recipient verification. Revoking a link prevents future access but cannot
-  recall data already downloaded.
+  Recipients must sign in to an email-verified doctor account matching that
+  address before opening a share. The email/account match does not establish
+  professional licensure. Link secrets are shown once and stored only as
+  SHA-256 hashes. Shares expire within 30 days, can be revoked, and successful
+  accesses are timestamped and trigger a PHI-free in-app notification for the
+  patient. Existing links without a designated recipient are revoked during
+  migration. Revoking a link prevents future access but cannot recall data
+  already downloaded.
 - Doctor-managed weekly availability in an IANA time zone, date-specific time off, and a
   patient-facing list of open 30-minute slots.
 - Time-off conflict review and in-app notices for affected patients.
@@ -324,19 +324,23 @@ API endpoints (base URL `http://localhost:8080/api`):
 - `DELETE /patients/me/medical-history/access-grants/{grantId}`: patient only;
   revokes an owned grant immediately. Repeating a revoke is safe.
 - `POST /patients/me/fhir-shares`: patient only; create a read-only share with
-  `{"categories":["LAB_RESULT"],"fromDate":"2027-01-01","throughDate":"2027-01-31","durationDays":7}`.
+  `{"categories":["LAB_RESULT"],"fromDate":"2027-01-01","throughDate":"2027-01-31","durationDays":7,"recipientEmail":"doctor@example.com"}`.
   Categories must be explicitly selected; dates are optional and expiry is
-  limited to 1–30 days. The response includes a one-time token; only its hash is
-  stored.
+  limited to 1–30 days. The recipient must sign in to an email-verified doctor
+  account matching `recipientEmail`; this does not verify licensure. The
+  response includes a one-time token; only its hash is stored.
 - `GET /patients/me/fhir-shares`: patient only; lists scope, expiry, revocation
   state, and successful access timestamps, never the secret token.
 - `DELETE /patients/me/fhir-shares/{shareId}`: patient only; immediately
   revokes an owned share.
-- `POST /external/fhir-shares/access`: public endpoint requiring the bearer
-  secret in the `X-FHIR-Share-Token` header; returns only the selected FHIR R4
-  resources. Invalid, expired, and revoked tokens return 404. Responses are
-  marked `no-store`; the web client keeps the token in the URL fragment and
-  removes it from browser history before accessing the share.
+- `POST /external/fhir-shares/access`: requires an authenticated doctor whose
+  verified account email exactly matches the share recipient, plus the share
+  secret in the `X-FHIR-Share-Token` header. Returns only the selected FHIR R4
+  resources; mismatched doctor accounts receive 403, while invalid, expired,
+  and revoked tokens return 404. Responses are marked `no-store`; successful
+  access is timestamped and creates a PHI-free in-app notification for the
+  patient. The web client removes the token from the URL before accessing the
+  share, and forwards it through sign-in using navigation state.
 - `POST /doctors`: admin only, creates a doctor account and profile; body
   `{"email":"doctor@example.com","password":"a-long-password","name":"Demo Doctor","specialization":"General"}`.
 - `GET /doctors`: authenticated doctor directory. Each doctor includes a
