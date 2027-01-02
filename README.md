@@ -43,6 +43,9 @@ incorrect.
   to the prescribing doctor. Entries are self-reported and provide no reminders
   or dose guidance; clinicians can review reports and send a patient-visible
   follow-up note.
+- Patients can report whether they are still taking, stopped, or are unsure about
+  a listed medication. The prescribing clinician confirms the status or requests
+  follow-up; this does not change the prescription.
 - Patient care overview with upcoming appointments, recent lab results and visit
   summaries, plus open tasks; doctors get a queue of tasks needing help or overdue.
 - Doctor-managed weekly availability in an IANA time zone, date-specific time off, and a

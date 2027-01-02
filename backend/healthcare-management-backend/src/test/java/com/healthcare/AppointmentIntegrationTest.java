@@ -1319,6 +1319,80 @@ class AppointmentIntegrationTest extends DatabaseTestSupport {
     }
 
     @Test
+    void patientsCanReportMedicationStatusForClinicianReconciliation() throws Exception {
+        String admin = login("admin@example.com", "admin-password-123");
+        register("reconciliation-patient@example.com");
+        register("reconciliation-other-patient@example.com");
+        String patient = login("reconciliation-patient@example.com", "patient-password-123");
+        String otherPatient = login("reconciliation-other-patient@example.com", "patient-password-123");
+        long doctorId = body(send(post("/doctors"), admin, Map.of(
+                "email", "reconciliation-doctor@example.com", "password", "reconciliation-doctor-password-123",
+                "name", "Reconciliation Doctor", "specialization", "General")).andExpect(status().isCreated()))
+                .get("id").asLong();
+        body(send(post("/doctors"), admin, Map.of(
+                "email", "reconciliation-other-doctor@example.com", "password", "reconciliation-other-doctor-password-123",
+                "name", "Other Reconciliation Doctor", "specialization", "General")).andExpect(status().isCreated()));
+        String doctor = login("reconciliation-doctor@example.com", "reconciliation-doctor-password-123");
+        String otherDoctor = login("reconciliation-other-doctor@example.com", "reconciliation-other-doctor-password-123");
+        allowAllWeek(doctor);
+
+        Instant startsAt = Instant.ofEpochSecond((Instant.now().getEpochSecond() / 1800 + 2) * 1800);
+        long appointmentId = body(send(post("/appointments"), patient,
+                Map.of("doctorId", doctorId, "startsAt", startsAt.toString())).andExpect(status().isCreated()))
+                .get("id").asLong();
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "CONFIRMED"))
+                .andExpect(status().isOk());
+        send(patch("/appointments/" + appointmentId + "/status"), doctor, Map.of("status", "COMPLETED"))
+                .andExpect(status().isOk());
+        long prescriptionId = body(send(post("/appointments/" + appointmentId + "/prescriptions"), doctor,
+                Map.of("medication", "Synthetic reconciliation medication", "dosage", "Synthetic dosage",
+                        "instructions", "Synthetic instructions")).andExpect(status().isCreated())).get("id").asLong();
+
+        String reportPath = "/patient/prescriptions/" + prescriptionId + "/reconciliation-events";
+        send(post(reportPath), patient, Map.of("status", "INVALID")).andExpect(status().isBadRequest());
+        send(post(reportPath), otherPatient, Map.of("status", "STOPPED")).andExpect(status().isNotFound());
+        JsonNode report = body(send(post(reportPath), patient,
+                Map.of("status", "STOPPED", "note", "Not currently taking")).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.patientStatus").value("STOPPED"))
+                .andExpect(jsonPath("$.clinicianDecision").doesNotExist()));
+        long reportId = report.path("id").asLong();
+        send(post(reportPath), patient, Map.of("status", "TAKING")).andExpect(status().isConflict());
+        mvc.perform(get("/patient/medication-reconciliation-events").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/doctor/medication-reconciliation").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/doctor/medication-reconciliation").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].patientNote").value("Not currently taking"));
+        mvc.perform(get("/doctor/medication-reconciliation").header("Authorization", "Bearer " + otherDoctor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+
+        String reviewPath = "/doctor/medication-reconciliation/" + reportId;
+        send(patch(reviewPath), otherDoctor,
+                Map.of("decision", "FOLLOW_UP_REQUIRED", "note", "Contact the clinic"))
+                .andExpect(status().isNotFound());
+        send(patch(reviewPath), doctor, Map.of("decision", "FOLLOW_UP_REQUIRED", "note", " "))
+                .andExpect(status().isBadRequest());
+        send(patch(reviewPath), doctor,
+                Map.of("decision", "FOLLOW_UP_REQUIRED", "note", "Please discuss this at your next visit."))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.clinicianDecision").value("FOLLOW_UP_REQUIRED"))
+                .andExpect(jsonPath("$.reviewedAt").isNotEmpty());
+        send(patch(reviewPath), doctor,
+                Map.of("decision", "CONFIRMED_STOPPED")).andExpect(status().isConflict());
+        mvc.perform(get("/patient/medication-reconciliation-events")
+                        .header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].clinicianNote").value("Please discuss this at your next visit."));
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + doctor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.type == 'MED_RECONCILIATION_REPORTED')]").isNotEmpty());
+        mvc.perform(get("/notifications").header("Authorization", "Bearer " + patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.type == 'MED_RECONCILIATION_REVIEWED')]").isNotEmpty());
+    }
+
+    @Test
     void careOverviewAggregatesPatientVisitsAndDoctorFollowUpQueue() throws Exception {
         String admin = login("admin@example.com", "admin-password-123");
         register("overview-patient@example.com");

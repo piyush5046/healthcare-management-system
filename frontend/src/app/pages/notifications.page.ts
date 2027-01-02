@@ -19,7 +19,7 @@ import { Notification } from '../core/models';
             <strong>{{ label(notification.type) }}</strong>
             <small>{{ resourceLabel(notification.type) }} #{{ notification.resourceId }} · {{ notification.createdAt | date:'medium' }}</small>
             @if (notification.type === 'WAITLIST_SLOT_AVAILABLE') { <a routerLink="/waitlist">View waitlist</a> }
-            @else if (notification.type.startsWith('PRESCRIPTION_REFILL_') || notification.type === 'MEDICATION_DOSE_REPORTED' || notification.type === 'MEDICATION_DOSE_REVIEWED') { <a routerLink="/medications">View medication activity</a> }
+            @else if (notification.type.startsWith('PRESCRIPTION_REFILL_') || notification.type === 'MEDICATION_DOSE_REPORTED' || notification.type === 'MEDICATION_DOSE_REVIEWED' || notification.type === 'MED_RECONCILIATION_REPORTED' || notification.type === 'MED_RECONCILIATION_REVIEWED') { <a routerLink="/medications">View medication activity</a> }
             @else if (notification.type === 'LAB_RESULT_FOLLOW_UP_REQUESTED') { <a routerLink="/doctor/lab-result-follow-ups">Review patient question</a> }
             @else if (notification.type === 'REFERRAL_CREATED' || notification.type === 'REFERRAL_STATUS_CHANGED') { <a routerLink="/referrals">View referral status</a> }
             @else if (notification.type === 'APPOINTMENT_BOOKED' || notification.type === 'APPOINTMENT_STATUS_CHANGED' || notification.type === 'APPOINTMENT_RESCHEDULED' || notification.type.startsWith('RESCHEDULE_REQUEST') || notification.type.startsWith('APPOINTMENT_REMINDER_') || notification.type === 'VISIT_SUMMARY_AVAILABLE' || notification.type === 'VISIT_FOLLOW_UP_REMINDER' || notification.type === 'LAB_RESULT_AVAILABLE' || notification.type === 'LAB_RESULT_FOLLOW_UP_RESPONDED' || notification.type === 'PRE_VISIT_INTAKE_AVAILABLE' || notification.type.startsWith('FOLLOW_UP_TASK_') || notification.type.startsWith('PREVENTIVE_CARE_')) {
@@ -71,6 +71,8 @@ export class NotificationsPage implements OnInit {
       value === 'REFERRAL_STATUS_CHANGED' ? 'A specialist referral status was updated' :
       value === 'MEDICATION_DOSE_REPORTED' ? 'A patient reported medication activity' :
       value === 'MEDICATION_DOSE_REVIEWED' ? 'Your clinician reviewed a medication dose report' :
+      value === 'MED_RECONCILIATION_REPORTED' ? 'A patient submitted a medication status update' :
+      value === 'MED_RECONCILIATION_REVIEWED' ? 'Your clinician reviewed your medication status update' :
       value === 'PREVENTIVE_CARE_ADDED' ? 'A clinician added a preventive-care item' :
       value === 'PREVENTIVE_CARE_STATUS_CHANGED' ? 'A patient updated a preventive-care item' :
       value.toLowerCase().replaceAll('_', ' ');
@@ -82,6 +84,7 @@ export class NotificationsPage implements OnInit {
       value.startsWith('PREVENTIVE_CARE_') ? 'Preventive care' :
       value === 'MEDICATION_DOSE_REPORTED' ? 'Medication dose' :
       value === 'MEDICATION_DOSE_REVIEWED' ? 'Medication dose' :
+      value === 'MED_RECONCILIATION_REPORTED' || value === 'MED_RECONCILIATION_REVIEWED' ? 'Medication status' :
       value === 'WAITLIST_SLOT_AVAILABLE' ? 'Waitlist entry' : 'Appointment';
   }
   protected async load(): Promise<void> {
